@@ -28,11 +28,3 @@ CREATE TABLE IF NOT EXISTS folders (
 CREATE INDEX IF NOT EXISTS idx_folders_institution ON folders(institution_id);
 CREATE INDEX IF NOT EXISTS idx_folders_vault_section ON folders(vault_section_id);
 CREATE INDEX IF NOT EXISTS idx_folders_parent ON folders(parent_folder_id);
-
--- Default library folders (inst-1) — matches INITIAL_FOLDERS in App.jsx
-INSERT OR IGNORE INTO folders (id, institution_id, vault_section_id, parent_folder_id, name, path_label) VALUES
-  ('folder-1', 'inst-1', NULL, NULL, 'Physics Lecture Slides', 'Grade 10 · Physics · Term 1'),
-  ('folder-2', 'inst-1', NULL, NULL, 'Chemistry Lab Exercises', 'Grade 10 · Chemistry · Term 1'),
-  ('folder-3', 'inst-1', NULL, NULL, 'Mathematics Problem Sets', 'Grade 11 · Mathematics · Term 1'),
-  ('folder-4', 'inst-1', NULL, NULL, 'Administrative Circulars', 'St. Xavier · Admin · Term 1'),
-  ('folder-5', 'inst-1', NULL, NULL, 'Term 1 Question Banks', 'Grade 10 · Physics · Term 1');

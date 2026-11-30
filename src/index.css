@@ -2033,6 +2033,33 @@ html[data-theme="light"] .user-account-signout:hover {
     font-size: 0.82rem;
 }
 
+.academic-filter-select.category-label-mode {
+    position: relative;
+    flex: 1 1 9rem;
+    min-width: 8rem;
+}
+
+.academic-filter-select.category-label-mode select {
+    width: 100%;
+    color: transparent;
+}
+
+.academic-filter-select.category-label-mode select option {
+    color: var(--text-primary);
+}
+
+.academic-filter-category-label {
+    position: absolute;
+    left: 0.65rem;
+    top: 50%;
+    transform: translateY(-50%);
+    pointer-events: none;
+    font-family: var(--font-body);
+    font-size: 0.82rem;
+    color: var(--text-primary);
+    z-index: 1;
+}
+
 .workspace-header-nav {
     flex: 1;
     justify-content: center;
@@ -2306,7 +2333,7 @@ html[data-theme="light"] .user-account-signout:hover {
     border-radius: 16px;
     padding: 0.75rem 1rem;
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: 0.75rem;
     cursor: pointer;
     position: relative;
@@ -2335,6 +2362,25 @@ html[data-theme="light"] .user-account-signout:hover {
     justify-content: center;
     color: #60a5fa;
     flex-shrink: 0;
+    margin-top: 2px;
+}
+
+.folder-access-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    margin-top: 0.35rem;
+}
+
+.folder-access-tag {
+    font-size: 0.62rem;
+    font-weight: 500;
+    padding: 0.1rem 0.38rem;
+    border-radius: 4px;
+    background: var(--btn-secondary-bg);
+    border: 1px solid var(--border-color);
+    color: var(--text-secondary);
+    line-height: 1.25;
 }
 
 .folder-text-meta {
@@ -3202,6 +3248,53 @@ html[data-theme="light"] .user-account-signout:hover {
     padding: 1rem 1.5rem;
     border-top: 1px solid rgba(255, 255, 255, 0.08);
     background: rgba(10, 11, 16, 0.5);
+    flex-shrink: 0;
+}
+
+.gdrive-move-modal-card.modal--scroll-body {
+    max-height: min(90vh, 640px);
+}
+
+.gdrive-move-modal-card.modal--scroll-body .modal-header-standard {
+    flex-shrink: 0;
+}
+
+.gdrive-move-modal-card.modal--scroll-body .modal-scroll-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+}
+
+.gdrive-move-modal-card.modal--scroll-body .modal-scroll-body .share-modal-body {
+    padding-top: 0;
+}
+
+.access-rules-role-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 0.35rem 0.75rem;
+}
+
+.access-rules-role-option {
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+}
+
+.access-rules-class-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 0.35rem 0.75rem;
+}
+
+.access-rules-class-option {
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
 }
 
 /* Inline Folder Creation Card in Suggested Folders Grid */

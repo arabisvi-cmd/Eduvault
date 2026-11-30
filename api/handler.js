@@ -4,8 +4,8 @@ function jsonResponse(data, status = 200) {
     headers: {
       'Content-Type': 'application/json',
       'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, PATCH, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+      'Access-Control-Allow-Methods': 'GET, POST, PATCH, PUT, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-View-As, X-View-As-Class',
     },
   });
 }
@@ -44,7 +44,8 @@ async function revokeSession(env, token) {
   await env.DB.prepare('DELETE FROM sessions WHERE token = ?').bind(token).run();
 }
 
-const MAX_DOCUMENT_BLOB_BYTES = 4 * 1024 * 1024;
+// shortcut: D1 max row/BLOB is 2 MB, revisit if Cloudflare raises it
+const MAX_DOCUMENT_BLOB_BYTES = 2 * 1024 * 1024;
 
 async function getActorFromToken(env, token) {
   if (!token) return null;
@@ -76,11 +77,58 @@ async function requireActorFromRequest(request, env) {
   return getActorFromToken(env, url.searchParams.get('access_token') || '');
 }
 
+function viewAsFromRequest(request) {
+  const url = new URL(request.url);
+  const rawType = request.headers.get('X-View-As') || url.searchParams.get('view_as') || '';
+  const type = normalizeUserType(rawType);
+  if (!type || type === 'admin') return null;
+  const classGrade = String(
+    request.headers.get('X-View-As-Class') || url.searchParams.get('view_as_class') || ''
+  ).trim();
+  return { user_type: type, class_grade: classGrade };
+}
+
+function isAdminImpersonating(request, actor) {
+  return normalizeUserType(actor?.user_type) === 'admin' && viewAsFromRequest(request) !== null;
+}
+
+function effectiveActorForAuthz(request, actor) {
+  if (!actor) return null;
+  if (normalizeUserType(actor.user_type) !== 'admin') return actor;
+  const viewAs = viewAsFromRequest(request);
+  if (!viewAs) return actor;
+  return { ...actor, user_type: viewAs.user_type, class_grade: viewAs.class_grade || actor.class_grade || '' };
+}
+
 function decodeBase64ToBytes(b64) {
   const bin = atob(b64);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   return bytes;
+}
+
+function documentHasStoredFile(row) {
+  if (!row) return false;
+  const blob = row.file_blob;
+  if (blob != null) {
+    if (blob instanceof ArrayBuffer) return blob.byteLength > 0;
+    if (blob instanceof Uint8Array) return blob.byteLength > 0;
+    return true;
+  }
+  return Boolean(row.storage_key);
+}
+
+function stripDocumentForClient(row) {
+  const { file_blob, ...rest } = row;
+  return { ...rest, has_file: documentHasStoredFile(row) };
+}
+
+function fileBytesFromRow(row) {
+  const blob = row.file_blob;
+  if (blob == null) return null;
+  if (blob instanceof Uint8Array) return blob;
+  if (blob instanceof ArrayBuffer) return new Uint8Array(blob);
+  return null;
 }
 
 async function verifyUserPassword(env, user, password) {
@@ -112,6 +160,40 @@ function mapFolderRow(row) {
     name: row.name,
     path_label: row.path_label || '',
   };
+}
+
+async function folderAclMapForIds(env, folderIds) {
+  const map = new Map();
+  for (const id of folderIds) map.set(id, { roles: [], class_grades: [] });
+  if (!folderIds.length) return map;
+  const placeholders = folderIds.map(() => '?').join(',');
+  const { results } = await env.DB.prepare(
+    `SELECT resource_id, principal_type, principal_value, permission FROM resource_acl
+     WHERE resource_type = 'folder' AND resource_id IN (${placeholders})`
+  ).bind(...folderIds).all();
+  for (const row of results || []) {
+    if (row.permission !== 'read' && row.permission !== 'admin') continue;
+    const entry = map.get(row.resource_id);
+    if (!entry) continue;
+    if (row.principal_type === 'user_type') entry.roles.push(row.principal_value);
+    if (row.principal_type === 'class_grade') entry.class_grades.push(row.principal_value);
+  }
+  for (const [id, entry] of map) {
+    map.set(id, {
+      roles: [...new Set(entry.roles)],
+      class_grades: [...new Set(entry.class_grades)],
+    });
+  }
+  return map;
+}
+
+async function mapFoldersWithAccessRules(env, rows) {
+  const ids = (rows || []).map((r) => r.id);
+  const aclMap = await folderAclMapForIds(env, ids);
+  return (rows || []).map((row) => ({
+    ...mapFolderRow(row),
+    access_rules: aclMap.get(row.id) || { roles: [], class_grades: [] },
+  }));
 }
 
 async function isFolderCycle(env, folderId, newParentId) {
@@ -174,15 +256,125 @@ function actorMatchesPrincipal(actor, principalType, principalValue) {
   return false;
 }
 
-async function resourceAclVerdict(env, resourceType, resourceId, actor) {
+async function aclRowCount(env, resourceType, resourceId) {
+  if (!resourceId) return 0;
+  const row = await env.DB.prepare(
+    'SELECT COUNT(*) AS c FROM resource_acl WHERE resource_type = ? AND resource_id = ?'
+  ).bind(resourceType, resourceId).first();
+  return Number(row?.c) || 0;
+}
+
+async function chainHasAnyAcl(env, doc) {
+  let total = await aclRowCount(env, 'document', doc.id);
+  total += await aclRowCount(env, 'folder', doc.folder_id);
+  total += await aclRowCount(env, 'vault_section', doc.vault_section_id);
+  return total > 0;
+}
+
+async function actorMatchesAnyAclInChain(env, doc, actor) {
+  const chain = [['document', doc.id]];
+  if (doc.folder_id) chain.push(['folder', doc.folder_id]);
+  if (doc.vault_section_id) chain.push(['vault_section', doc.vault_section_id]);
+  for (const [resourceType, resourceId] of chain) {
+    const { results } = await env.DB.prepare(
+      `SELECT principal_type, principal_value, permission FROM resource_acl
+       WHERE resource_type = ? AND resource_id = ?`
+    ).bind(resourceType, resourceId).all();
+    const readable = (results || []).filter((r) => r.permission === 'read' || r.permission === 'admin');
+    if (readable.some((r) => actorMatchesPrincipal(actor, r.principal_type, r.principal_value))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function normalizeAccessRulesPayload(body) {
+  const rawRoles = body?.roles || body?.user_types || [];
+  const roles = rawRoles.map((r) => normalizeUserType(r)).filter(Boolean);
+  const classGrades = (body?.class_grades || []).map((g) => String(g || '').trim()).filter(Boolean);
+  return { roles: [...new Set(roles)], class_grades: [...new Set(classGrades)] };
+}
+
+async function replaceResourceAcl(env, resourceType, resourceId, rules) {
+  const { roles, class_grades: classGrades } = normalizeAccessRulesPayload(rules);
+  await env.DB.prepare(
+    'DELETE FROM resource_acl WHERE resource_type = ? AND resource_id = ?'
+  ).bind(resourceType, resourceId).run();
+  const stmt = env.DB.prepare(
+    `INSERT INTO resource_acl (id, resource_type, resource_id, principal_type, principal_value, permission)
+     VALUES (?, ?, ?, ?, ?, 'read')`
+  );
+  for (const role of roles) {
+    await stmt.bind(`acl-${crypto.randomUUID()}`, resourceType, resourceId, 'user_type', role).run();
+  }
+  for (const grade of classGrades) {
+    await stmt.bind(`acl-${crypto.randomUUID()}`, resourceType, resourceId, 'class_grade', grade).run();
+  }
+  return { roles, class_grades: classGrades };
+}
+
+async function replaceDocumentAcl(env, documentId, rules) {
+  return replaceResourceAcl(env, 'document', documentId, rules);
+}
+
+async function getResourceAclRules(env, resourceType, resourceId) {
   const { results } = await env.DB.prepare(
     `SELECT principal_type, principal_value, permission FROM resource_acl
      WHERE resource_type = ? AND resource_id = ?`
   ).bind(resourceType, resourceId).all();
-  if (!results?.length) return null;
-  const readable = results.filter((r) => r.permission === 'read' || r.permission === 'admin');
-  if (!readable.length) return false;
-  return readable.some((r) => actorMatchesPrincipal(actor, r.principal_type, r.principal_value));
+  const roles = [];
+  const classGrades = [];
+  for (const row of results || []) {
+    if (row.permission !== 'read' && row.permission !== 'admin') continue;
+    if (row.principal_type === 'user_type') roles.push(row.principal_value);
+    if (row.principal_type === 'class_grade') classGrades.push(row.principal_value);
+  }
+  return {
+    roles: [...new Set(roles)],
+    class_grades: [...new Set(classGrades)],
+  };
+}
+
+async function getDocumentAclRules(env, documentId) {
+  return getResourceAclRules(env, 'document', documentId);
+}
+
+async function resourceChainHasAnyAcl(env, chain) {
+  let total = 0;
+  for (const [resourceType, resourceId] of chain) {
+    total += await aclRowCount(env, resourceType, resourceId);
+  }
+  return total > 0;
+}
+
+async function actorMatchesResourceChain(env, chain, actor) {
+  for (const [resourceType, resourceId] of chain) {
+    const { results } = await env.DB.prepare(
+      `SELECT principal_type, principal_value, permission FROM resource_acl
+       WHERE resource_type = ? AND resource_id = ?`
+    ).bind(resourceType, resourceId).all();
+    const readable = (results || []).filter((r) => r.permission === 'read' || r.permission === 'admin');
+    if (readable.some((r) => actorMatchesPrincipal(actor, r.principal_type, r.principal_value))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function canReadFolder(env, actor, folder) {
+  const actorInst = String(actor.institution || '').trim();
+  const folderInst = String(folder.institution_id || '').trim();
+  if (!folderInst || folderInst !== actorInst) return false;
+
+  const role = normalizeUserType(actor.user_type);
+  if (role === 'admin' || role === 'teacher') return true;
+
+  const chain = [['folder', folder.id]];
+  if (folder.vault_section_id) chain.push(['vault_section', folder.vault_section_id]);
+  if (await resourceChainHasAnyAcl(env, chain)) {
+    return actorMatchesResourceChain(env, chain, actor);
+  }
+  return true;
 }
 
 async function canReadDocument(env, actor, doc) {
@@ -191,23 +383,15 @@ async function canReadDocument(env, actor, doc) {
   if (!docInst || docInst !== actorInst) return false;
 
   const role = normalizeUserType(actor.user_type);
-  if (role === 'admin') return true;
-  if (role === 'teacher') return true;
-
-  const docAcl = await resourceAclVerdict(env, 'document', doc.id, actor);
-  if (docAcl === true) return true;
-  if (docAcl === false) return false;
+  if (role === 'admin' || role === 'teacher') return true;
 
   if (doc.folder_id) {
-    const folderAcl = await resourceAclVerdict(env, 'folder', doc.folder_id, actor);
-    if (folderAcl === true) return true;
-    if (folderAcl === false) return false;
+    const folder = await env.DB.prepare('SELECT * FROM folders WHERE id = ?').bind(doc.folder_id).first();
+    if (folder && !(await canReadFolder(env, actor, folder))) return false;
   }
 
-  if (doc.vault_section_id) {
-    const sectionAcl = await resourceAclVerdict(env, 'vault_section', doc.vault_section_id, actor);
-    if (sectionAcl === true) return true;
-    if (sectionAcl === false) return false;
+  if (await chainHasAnyAcl(env, doc)) {
+    return actorMatchesAnyAclInChain(env, doc, actor);
   }
 
   if (role === 'student') {
@@ -298,8 +482,8 @@ export async function handleApi(request, env) {
       status: 204,
       headers: {
         'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'GET, POST, PATCH, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+        'Access-Control-Allow-Methods': 'GET, POST, PATCH, PUT, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-View-As, X-View-As-Class',
       },
     });
   }
@@ -312,6 +496,7 @@ export async function handleApi(request, env) {
     if (path === '/documents' && request.method === 'GET') {
       const actor = await requireActor(request, env);
       if (!actor) return jsonResponse({ error: 'Authentication required' }, 401);
+      const authzActor = effectiveActorForAuthz(request, actor);
       const institutionId = url.searchParams.get('institution_id') || '';
       const inst = actorInstitution(actor, institutionId);
       if (!inst) return jsonResponse({ error: 'Invalid institution' }, 403);
@@ -321,13 +506,13 @@ export async function handleApi(request, env) {
         `SELECT * FROM documents WHERE ${filter.sql} ORDER BY created_at DESC LIMIT 200`
       ).bind(...filter.binds).all();
       const rows = results || [];
-      const role = normalizeUserType(actor.user_type);
-      if (role === 'admin' || role === 'teacher') {
-        return jsonResponse({ data: rows });
+      const role = normalizeUserType(authzActor.user_type);
+      if ((role === 'admin' || role === 'teacher') && !isAdminImpersonating(request, actor)) {
+        return jsonResponse({ data: rows.map(stripDocumentForClient) });
       }
       const visible = [];
       for (const doc of rows) {
-        if (await canReadDocument(env, actor, doc)) visible.push(doc);
+        if (await canReadDocument(env, authzActor, doc)) visible.push(stripDocumentForClient(doc));
       }
       return jsonResponse({ data: visible });
     }
@@ -365,7 +550,47 @@ export async function handleApi(request, env) {
         vaultSectionId
       ).run();
 
+      if (body.access_rules) {
+        await replaceDocumentAcl(env, id, body.access_rules);
+      }
+
       return jsonResponse({ success: true, data: { id, ...body, folder_id: folderId, vault_section_id: vaultSectionId } });
+    }
+
+    const aclDocId = path.match(/^\/documents\/([^/]+)\/acl$/)?.[1];
+    if (aclDocId && request.method === 'GET') {
+      const actor = await requireActor(request, env);
+      if (!actor) return jsonResponse({ error: 'Authentication required' }, 401);
+      if (!canWriteWorkspace(actor)) return jsonResponse({ error: 'You have read-only access' }, 403);
+      const existing = await env.DB.prepare('SELECT institution FROM documents WHERE id = ?').bind(aclDocId).first();
+      if (!existing) return jsonResponse({ error: 'Document not found' }, 404);
+      const inst = actorInstitution(actor, existing.institution);
+      if (!inst) return jsonResponse({ error: 'Invalid institution' }, 403);
+      const rules = await getDocumentAclRules(env, aclDocId);
+      return jsonResponse({ data: rules });
+    }
+
+    if (aclDocId && request.method === 'PUT') {
+      const actor = await requireActor(request, env);
+      if (!actor) return jsonResponse({ error: 'Authentication required' }, 401);
+      if (!canWriteWorkspace(actor)) return jsonResponse({ error: 'You have read-only access' }, 403);
+      const existing = await env.DB.prepare('SELECT institution FROM documents WHERE id = ?').bind(aclDocId).first();
+      if (!existing) return jsonResponse({ error: 'Document not found' }, 404);
+      const inst = actorInstitution(actor, existing.institution);
+      if (!inst) return jsonResponse({ error: 'Invalid institution' }, 403);
+      const body = await request.json();
+      const rules = await replaceDocumentAcl(env, aclDocId, body);
+      return jsonResponse({ success: true, data: rules });
+    }
+
+    if (path === '/roster/class-grades' && request.method === 'GET') {
+      const actor = await requireActor(request, env);
+      if (!actor) return jsonResponse({ error: 'Authentication required' }, 401);
+      const institutionId = url.searchParams.get('institution_id') || '';
+      const inst = actorInstitution(actor, institutionId);
+      if (!inst) return jsonResponse({ error: 'Invalid institution' }, 403);
+      const classes = Array.from({ length: 12 }, (_, i) => `class-${i + 1}`);
+      return jsonResponse({ data: classes });
     }
 
     const blobDocId = path.match(/^\/documents\/([^/]+)\/blob$/)?.[1];
@@ -373,7 +598,6 @@ export async function handleApi(request, env) {
       const actor = await requireActor(request, env);
       if (!actor) return jsonResponse({ error: 'Authentication required' }, 401);
       if (!canWriteWorkspace(actor)) return jsonResponse({ error: 'You have read-only access' }, 403);
-      if (!env.VAULT) return jsonResponse({ error: 'Object storage (VAULT) is not configured.' }, 500);
 
       const existing = await env.DB.prepare('SELECT * FROM documents WHERE id = ?').bind(blobDocId).first();
       if (!existing) return jsonResponse({ error: 'Document not found' }, 404);
@@ -389,19 +613,17 @@ export async function handleApi(request, env) {
         return jsonResponse({ error: 'Invalid file encoding' }, 400);
       }
       if (bytes.byteLength > MAX_DOCUMENT_BLOB_BYTES) {
-        return jsonResponse({ error: 'File is too large (max 4 MB for this API)' }, 400);
+        return jsonResponse({ error: 'File is too large (max 2 MB for D1 storage)' }, 400);
       }
 
       const contentType = body.content_type || existing.content_type || 'application/octet-stream';
-      const storageKey = `${existing.institution || actor.institution || 'inst-1'}/${blobDocId}`;
-      await env.VAULT.put(storageKey, bytes, { httpMetadata: { contentType } });
       await env.DB.prepare(
-        'UPDATE documents SET storage_key = ?, content_type = ? WHERE id = ?'
-      ).bind(storageKey, contentType, blobDocId).run();
+        'UPDATE documents SET file_blob = ?, content_type = ?, storage_key = NULL WHERE id = ?'
+      ).bind(bytes, contentType, blobDocId).run();
 
       return jsonResponse({
         success: true,
-        data: { id: blobDocId, storage_key: storageKey, content_type: contentType },
+        data: { id: blobDocId, has_file: true, content_type: contentType },
       });
     }
 
@@ -409,24 +631,28 @@ export async function handleApi(request, env) {
     if (downloadDocId && request.method === 'GET') {
       const actor = await requireActorFromRequest(request, env);
       if (!actor) return jsonResponse({ error: 'Authentication required' }, 401);
-      if (!env.VAULT) return jsonResponse({ error: 'Object storage (VAULT) is not configured.' }, 500);
+      const authzActor = effectiveActorForAuthz(request, actor);
 
       const existing = await env.DB.prepare('SELECT * FROM documents WHERE id = ?').bind(downloadDocId).first();
       if (!existing) return jsonResponse({ error: 'Document not found' }, 404);
-      if (!(await canReadDocument(env, actor, existing))) {
+      if (!(await canReadDocument(env, authzActor, existing))) {
         return jsonResponse({ error: 'Access denied' }, 403);
       }
-      if (!existing.storage_key) return jsonResponse({ error: 'No file stored for this document' }, 404);
 
-      const obj = await env.VAULT.get(existing.storage_key);
-      if (!obj) return jsonResponse({ error: 'File not found in storage' }, 404);
+      const fileBytes = fileBytesFromRow(existing);
+      if (!fileBytes?.byteLength) {
+        if (existing.storage_key) {
+          return jsonResponse({ error: 'File was stored externally; re-upload to store in D1' }, 404);
+        }
+        return jsonResponse({ error: 'No file stored for this document' }, 404);
+      }
 
       const headers = new Headers({
         'Access-Control-Allow-Origin': '*',
-        'Content-Type': existing.content_type || obj.httpMetadata?.contentType || 'application/octet-stream',
+        'Content-Type': existing.content_type || 'application/octet-stream',
         'Content-Disposition': `attachment; filename="${encodeURIComponent(existing.title || 'download')}"`,
       });
-      return new Response(obj.body, { status: 200, headers });
+      return new Response(fileBytes, { status: 200, headers });
     }
 
     const documentPatchId = pathSuffixId(path, '/documents');
@@ -541,13 +767,48 @@ export async function handleApi(request, env) {
     if (path === '/folders' && request.method === 'GET') {
       const actor = await requireActor(request, env);
       if (!actor) return jsonResponse({ error: 'Authentication required' }, 401);
+      const authzActor = effectiveActorForAuthz(request, actor);
       const institutionId = url.searchParams.get('institution_id') || '';
       const inst = actorInstitution(actor, institutionId);
       if (!inst) return jsonResponse({ error: 'Invalid institution' }, 403);
       const { results } = await env.DB.prepare(
         'SELECT * FROM folders WHERE institution_id = ? ORDER BY created_at DESC'
       ).bind(inst).all();
-      return jsonResponse({ data: (results || []).map(mapFolderRow) });
+      const rows = results || [];
+      const role = normalizeUserType(authzActor.user_type);
+      if ((role === 'admin' || role === 'teacher') && !isAdminImpersonating(request, actor)) {
+        return jsonResponse({ data: await mapFoldersWithAccessRules(env, rows) });
+      }
+      const visible = [];
+      for (const folder of rows) {
+        if (await canReadFolder(env, authzActor, folder)) visible.push(folder);
+      }
+      return jsonResponse({ data: await mapFoldersWithAccessRules(env, visible) });
+    }
+
+    const folderAclId = path.match(/^\/folders\/([^/]+)\/acl$/)?.[1];
+    if (folderAclId && request.method === 'GET') {
+      const actor = await requireActor(request, env);
+      if (!actor) return jsonResponse({ error: 'Authentication required' }, 401);
+      if (!canWriteWorkspace(actor)) return jsonResponse({ error: 'You have read-only access' }, 403);
+      const existing = await env.DB.prepare('SELECT institution_id FROM folders WHERE id = ?').bind(folderAclId).first();
+      if (!existing) return jsonResponse({ error: 'Folder not found' }, 404);
+      const inst = actorInstitution(actor, existing.institution_id);
+      if (!inst) return jsonResponse({ error: 'Invalid institution' }, 403);
+      return jsonResponse({ data: await getResourceAclRules(env, 'folder', folderAclId) });
+    }
+
+    if (folderAclId && request.method === 'PUT') {
+      const actor = await requireActor(request, env);
+      if (!actor) return jsonResponse({ error: 'Authentication required' }, 401);
+      if (!canWriteWorkspace(actor)) return jsonResponse({ error: 'You have read-only access' }, 403);
+      const existing = await env.DB.prepare('SELECT institution_id FROM folders WHERE id = ?').bind(folderAclId).first();
+      if (!existing) return jsonResponse({ error: 'Folder not found' }, 404);
+      const inst = actorInstitution(actor, existing.institution_id);
+      if (!inst) return jsonResponse({ error: 'Invalid institution' }, 403);
+      const body = await request.json();
+      const rules = await replaceResourceAcl(env, 'folder', folderAclId, body);
+      return jsonResponse({ success: true, data: rules });
     }
 
     if (path === '/folders' && request.method === 'POST') {
@@ -582,16 +843,23 @@ export async function handleApi(request, env) {
          VALUES (?, ?, ?, ?, ?, ?)`
       ).bind(id, institutionId, vaultSectionId, parentFolderId, name, pathLabel).run();
 
+      const savedRules = body.access_rules
+        ? await replaceResourceAcl(env, 'folder', id, body.access_rules)
+        : { roles: [], class_grades: [] };
+
       return jsonResponse({
         success: true,
-        data: mapFolderRow({
-          id,
-          institution_id: institutionId,
-          vault_section_id: vaultSectionId,
-          parent_folder_id: parentFolderId,
-          name,
-          path_label: pathLabel,
-        }),
+        data: {
+          ...mapFolderRow({
+            id,
+            institution_id: institutionId,
+            vault_section_id: vaultSectionId,
+            parent_folder_id: parentFolderId,
+            name,
+            path_label: pathLabel,
+          }),
+          access_rules: savedRules,
+        },
       });
     }
 
