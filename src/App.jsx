@@ -28,7 +28,7 @@ const INITIAL_DOCUMENTS = [
     title: "Mid-Term Physics Study Guide",
     institution: "inst-1",
     year: "2026-2027",
-    class: "grade-10",
+    class: "class-10",
     subject: "physics",
     timeline: "term-1",
     type: "pdf",
@@ -46,7 +46,7 @@ const INITIAL_DOCUMENTS = [
     title: "Thermodynamics Lab Report Template",
     institution: "inst-1",
     year: "2026-2027",
-    class: "grade-10",
+    class: "class-10",
     subject: "physics",
     timeline: "term-1",
     type: "doc",
@@ -64,7 +64,7 @@ const INITIAL_DOCUMENTS = [
     title: "Optics Formulas & Cheat Sheet",
     institution: "inst-1",
     year: "2026-2027",
-    class: "grade-10",
+    class: "class-10",
     subject: "physics",
     timeline: "term-1",
     type: "pdf",
@@ -82,7 +82,7 @@ const INITIAL_DOCUMENTS = [
     title: "Grade 10 Physics Syllabus 2026",
     institution: "inst-1",
     year: "2026-2027",
-    class: "grade-10",
+    class: "class-10",
     subject: "physics",
     timeline: "term-1",
     type: "pdf",
@@ -100,7 +100,7 @@ const INITIAL_DOCUMENTS = [
     title: "Calculus Limits & Continuity Exercises",
     institution: "inst-1",
     year: "2026-2027",
-    class: "grade-11",
+    class: "class-11",
     subject: "mathematics",
     timeline: "term-1",
     type: "pdf",
@@ -118,7 +118,7 @@ const INITIAL_DOCUMENTS = [
     title: "Organic Chemistry Nomenclature Sheet",
     institution: "inst-2",
     year: "2026-2027",
-    class: "grade-12",
+    class: "class-12",
     subject: "chemistry",
     timeline: "term-2",
     type: "xlsx",
@@ -136,7 +136,7 @@ const INITIAL_DOCUMENTS = [
     title: "Biology Cell Structure Diagrams",
     institution: "inst-1",
     year: "2026-2027",
-    class: "grade-10",
+    class: "class-10",
     subject: "biology",
     timeline: "term-1",
     type: "image",
@@ -154,7 +154,7 @@ const INITIAL_DOCUMENTS = [
     title: "Computer Science Algorithms & Notes",
     institution: "inst-1",
     year: "2026-2027",
-    class: "grade-11",
+    class: "class-11",
     subject: "mathematics",
     timeline: "term-1",
     type: "code",
@@ -172,7 +172,7 @@ const INITIAL_DOCUMENTS = [
     title: "Final Exam Grading Rubric",
     institution: "inst-1",
     year: "2026-2027",
-    class: "grade-10",
+    class: "class-10",
     subject: "physics",
     timeline: "term-1",
     type: "xlsx",
@@ -190,7 +190,7 @@ const INITIAL_DOCUMENTS = [
     title: "Laboratory Safety Regulations 2026",
     institution: "inst-1",
     year: "2026-2027",
-    class: "grade-10",
+    class: "class-10",
     subject: "chemistry",
     timeline: "term-1",
     type: "pdf",
@@ -208,7 +208,7 @@ const INITIAL_DOCUMENTS = [
     title: "School Academic Circular & Timetable",
     institution: "inst-2",
     year: "2026-2027",
-    class: "grade-12",
+    class: "class-12",
     subject: "chemistry",
     timeline: "term-2",
     type: "doc",
@@ -226,7 +226,7 @@ const INITIAL_DOCUMENTS = [
     title: "Quantum Physics Introduction Slides",
     institution: "inst-1",
     year: "2026-2027",
-    class: "grade-10",
+    class: "class-10",
     subject: "physics",
     timeline: "term-1",
     type: "pdf",
@@ -241,15 +241,21 @@ const INITIAL_DOCUMENTS = [
   }
 ];
 
+const WORKSPACE_CLASS_FILTER_OPTIONS = Array.from({ length: 12 }, (_, i) => ({
+  value: `class-${i + 1}`,
+  label: `Class ${i + 1}`,
+}));
+
+function formatClassFilterLabel(value) {
+  if (!value || value === 'all') return 'All classes';
+  const opt = WORKSPACE_CLASS_FILTER_OPTIONS.find((o) => o.value === value);
+  return opt?.label || value;
+}
+
 const FILTER_DEFINITIONS = {
   class: {
-    label: "Class / Grade",
-    options: [
-      { value: "grade-9", label: "Grade 9" },
-      { value: "grade-10", label: "Grade 10" },
-      { value: "grade-11", label: "Grade 11" },
-      { value: "grade-12", label: "Grade 12" }
-    ]
+    label: "Class",
+    options: WORKSPACE_CLASS_FILTER_OPTIONS,
   },
   section: {
     label: "Section",
@@ -362,13 +368,39 @@ function isFolderDescendantOf(folders, ancestorId, folderId) {
 }
 
 function mapFolderFromApi(row) {
+  const accessRules = row.access_rules || row.accessRules;
   return {
     id: row.id,
     name: row.name,
     path: row.path_label || row.path || '',
     vaultSectionId: row.vault_section_id || undefined,
     parentFolderId: row.parent_folder_id || undefined,
+    accessRules: accessRules
+      ? {
+          roles: accessRules.roles || [],
+          class_grades: accessRules.class_grades || [],
+        }
+      : { roles: [], class_grades: [] },
   };
+}
+
+function folderAccessTags(folder) {
+  const rules = folder.accessRules;
+  if (!rules?.roles?.length && !rules?.class_grades?.length) {
+    return [{ key: 'open', label: 'Open' }];
+  }
+  const tags = [];
+  for (const opt of ACL_ROLE_OPTIONS) {
+    if (rules.roles.includes(opt.id)) tags.push({ key: opt.id, label: opt.label });
+  }
+  const grades = [...rules.class_grades].sort(
+    (a, b) => Number(a.replace('class-', '')) - Number(b.replace('class-', ''))
+  );
+  for (const cg of grades) {
+    const opt = ACL_CLASS_OPTIONS.find((o) => o.value === cg);
+    tags.push({ key: cg, label: opt?.label || cg });
+  }
+  return tags;
 }
 
 function mapSectionFromApi(row) {
@@ -401,7 +433,7 @@ function mapDocumentFromApi(doc) {
     title: doc.title,
     institution: doc.institution,
     year: doc.academic_year || doc.year || '2026-2027',
-    class: doc.class_grade || doc.class || 'grade-10',
+    class: doc.class_grade || doc.class || 'class-10',
     subject: doc.subject || 'physics',
     timeline: doc.timeline || 'term-1',
     type: fileType,
@@ -414,7 +446,7 @@ function mapDocumentFromApi(doc) {
     folderId: doc.folder_id || doc.folderId || null,
     vaultSectionId: doc.vault_section_id || undefined,
     isTrash: Boolean(doc.deleted_at),
-    hasStorage: Boolean(doc.storage_key),
+    hasStorage: Boolean(doc.storage_key || doc.has_file || doc.file_blob),
     previewType: fileType === 'image' ? 'diagram-preview' : fileType === 'xlsx' ? 'sheet-preview' : fileType === 'code' ? 'code-preview' : 'pdf-text',
   };
 }
@@ -486,10 +518,10 @@ function userDisplayName(user) {
   return user.email.split('@')[0];
 }
 
-function Modal({ title, icon: Icon, onClose, children }) {
+function Modal({ title, icon: Icon, onClose, children, cardClassName = '' }) {
   return (
     <div className="gdrive-modal-overlay" onClick={onClose}>
-      <div className="gdrive-move-modal-card" onClick={(e) => e.stopPropagation()}>
+      <div className={`gdrive-move-modal-card ${cardClassName}`.trim()} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header-standard">
           <div className="modal-title-row">
             {Icon && <Icon size={20} className="modal-title-icon" />}
@@ -505,11 +537,68 @@ function Modal({ title, icon: Icon, onClose, children }) {
   );
 }
 
+const ACL_ROLE_OPTIONS = [
+  { id: 'admin', label: 'Admins' },
+  { id: 'teacher', label: 'Teachers' },
+  { id: 'student', label: 'Students' },
+  { id: 'non_teaching_staff', label: 'Working staff' },
+];
+
+const ACL_CLASS_OPTIONS = Array.from({ length: 12 }, (_, i) => ({
+  value: `class-${i + 1}`,
+  label: `Class ${i + 1}`,
+}));
+
+function AccessRulesEditor({ rules, onChange }) {
+  const toggleRole = (roleId) => {
+    const nextRoles = rules.roles.includes(roleId)
+      ? rules.roles.filter((r) => r !== roleId)
+      : [...rules.roles, roleId];
+    const nextGrades = nextRoles.includes('student') ? rules.class_grades : [];
+    onChange({ roles: nextRoles, class_grades: nextGrades });
+  };
+  const toggleClass = (classValue) => {
+    const next = rules.class_grades.includes(classValue)
+      ? rules.class_grades.filter((g) => g !== classValue)
+      : [...rules.class_grades, classValue];
+    onChange({ ...rules, class_grades: next });
+  };
+  const studentOn = rules.roles.includes('student');
+
+  return (
+    <div className="share-modal-body">
+      <p className="filter-select-small" style={{ marginBottom: '0.75rem' }}>Who can access this file</p>
+      <div className="access-rules-role-grid">
+        {ACL_ROLE_OPTIONS.map((opt) => (
+          <label key={opt.id} className="context-menu-item access-rules-role-option">
+            <input type="checkbox" checked={rules.roles.includes(opt.id)} onChange={() => toggleRole(opt.id)} />
+            <span>{opt.label}</span>
+          </label>
+        ))}
+      </div>
+      {studentOn && (
+        <>
+          <div className="context-menu-divider" />
+          <p className="filter-select-small" style={{ marginBottom: '0.5rem' }}>Classes (students)</p>
+          <div className="access-rules-class-grid">
+            {ACL_CLASS_OPTIONS.map((opt) => (
+              <label key={opt.value} className="context-menu-item access-rules-class-option">
+                <input type="checkbox" checked={rules.class_grades.includes(opt.value)} onChange={() => toggleClass(opt.value)} />
+                <span>{opt.label}</span>
+              </label>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 function App() {
   const [documents, setDocuments] = useState([]);
   const [filterInst, setFilterInst] = useState("inst-1");
   const [filterYear, setFilterYear] = useState("2026-2027");
-  const [filterClass, setFilterClass] = useState("grade-10");
+  const [filterClass, setFilterClass] = useState("class-10");
   const [filterSubject, setFilterSubject] = useState("physics");
   const [filterTimeline, setFilterTimeline] = useState("term-1");
   const [searchQuery, setSearchQuery] = useState("");
@@ -587,12 +676,11 @@ function App() {
   const [customFilters, setCustomFilters] = useState([]);
   const [showCreateFilterModal, setShowCreateFilterModal] = useState(false);
   const [filterCategory, setFilterCategory] = useState("class");
-  const [filterVal, setFilterVal] = useState("grade-10");
+  const [filterVal, setFilterVal] = useState("class-10");
   
   // Folders & Modal states
   const [folders, setFolders] = useState(INITIAL_FOLDERS);
   const [activeFolderId, setActiveFolderId] = useState(null);
-  const [isCreatingFolder, setIsCreatingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
   const [selectedFileForPreview, setSelectedFileForPreview] = useState(null);
   const [activeMenuDocId, setActiveMenuDocId] = useState(null);
@@ -606,11 +694,19 @@ function App() {
   const [renamingFolder, setRenamingFolder] = useState(null);
   const [renameFolderInputVal, setRenameFolderInputVal] = useState("");
   const [sharingFolder, setSharingFolder] = useState(null);
+  const [pendingUpload, setPendingUpload] = useState(null);
+  const [uploadAccessRules, setUploadAccessRules] = useState({ roles: ['admin', 'teacher', 'student'], class_grades: [] });
+  const [pendingFolderCreate, setPendingFolderCreate] = useState(null);
+  const [folderCreateAccessRules, setFolderCreateAccessRules] = useState({ roles: ['admin', 'teacher', 'student'], class_grades: [] });
+  const [aclManageDoc, setAclManageDoc] = useState(null);
+  const [aclManageRules, setAclManageRules] = useState({ roles: [], class_grades: [] });
+  const [aclManageFolder, setAclManageFolder] = useState(null);
+  const [aclManageFolderRules, setAclManageFolderRules] = useState({ roles: [], class_grades: [] });
+  const [aclBusy, setAclBusy] = useState(false);
   
   const workspaceFileInputRef = useRef(null);
   const fileInputRef = useRef(null);
   const newDropdownRef = useRef(null);
-  const inlineFolderInputRef = useRef(null);
   const avatarInputRef = useRef(null);
 
   const showToast = () => {};
@@ -677,8 +773,21 @@ function App() {
   }, [currentUser, viewAsUserType]);
 
   useEffect(() => {
+    if (typeof api.setViewAsContext !== 'function') return;
+    if (!currentUser || !isAdminUser(currentUser)) {
+      api.setViewAsContext(null);
+      return;
+    }
+    if (viewAsUserType && viewAsUserType !== 'admin') {
+      api.setViewAsContext(viewAsUserType, filterClass);
+    } else {
+      api.setViewAsContext(null);
+    }
+  }, [currentUser, viewAsUserType, filterClass]);
+
+  useEffect(() => {
     if (canWriteWorkspace(currentUser, viewAsUserType)) return;
-    setIsCreatingFolder(false);
+    setPendingFolderCreate(null);
     setShowNewDropdown(false);
     setRenamingDoc(null);
     setRenamingFolder(null);
@@ -691,6 +800,169 @@ function App() {
   }, [currentUser, viewAsUserType, selectedNav]);
 
   const workspaceInstitutionId = filterInst !== 'all' ? filterInst : (currentUser?.institution || 'inst-1');
+
+  const openDocumentAccessRules = async (doc) => {
+    setAclBusy(true);
+    try {
+      const rules = await api.documents.getAcl(doc.id);
+      setAclManageRules(rules);
+      setAclManageDoc(doc);
+    } catch (err) {
+      showToast(err.message || 'Could not load access rules', 'info');
+    } finally {
+      setAclBusy(false);
+    }
+  };
+
+  const openFolderAccessRules = async (folder) => {
+    setAclBusy(true);
+    try {
+      const rules = await api.folders.getAcl(folder.id);
+      setAclManageFolderRules(rules);
+      setAclManageFolder(folder);
+    } catch (err) {
+      showToast(err.message || 'Could not load folder access rules', 'info');
+    } finally {
+      setAclBusy(false);
+    }
+  };
+
+  const saveFolderAccessRules = async () => {
+    if (!aclManageFolder) return;
+    setAclBusy(true);
+    try {
+      await api.folders.saveAcl(aclManageFolder.id, aclManageFolderRules);
+      setFolders((prev) =>
+        prev.map((f) =>
+          f.id === aclManageFolder.id
+            ? {
+                ...f,
+                accessRules: {
+                  roles: [...aclManageFolderRules.roles],
+                  class_grades: [...aclManageFolderRules.class_grades],
+                },
+              }
+            : f
+        )
+      );
+      showToast(`Access rules saved for "${aclManageFolder.name}"`, 'check-circle');
+      setAclManageFolder(null);
+    } catch (err) {
+      showToast(err.message || 'Could not save folder access rules', 'info');
+    } finally {
+      setAclBusy(false);
+    }
+  };
+
+  const completePendingFolderCreate = async () => {
+    if (!pendingFolderCreate) return;
+    const folderName = newFolderName.trim();
+    if (!folderName) {
+      showToast('Enter a folder name', 'info');
+      return;
+    }
+    const { vaultSectionId, parentFolderId } = pendingFolderCreate;
+    if (!currentUser?.email) {
+      setFolders((prev) => [
+        {
+          id: `folder-${Date.now()}`,
+          name: folderName,
+          path: '',
+          vaultSectionId: vaultSectionId || undefined,
+          parentFolderId: parentFolderId || undefined,
+          accessRules: { ...folderCreateAccessRules },
+        },
+        ...prev,
+      ]);
+      setNewFolderName('');
+      setShowNewDropdown(false);
+      setPendingFolderCreate(null);
+      showToast(`Created folder "${folderName}"`, 'check-circle');
+      return;
+    }
+    setAclBusy(true);
+    try {
+      const created = await api.folders.create({
+        institution_id: workspaceInstitutionId,
+        name: folderName,
+        path_label: '',
+        vault_section_id: vaultSectionId || null,
+        parent_folder_id: parentFolderId || null,
+        access_rules: folderCreateAccessRules,
+      });
+      const folder = mapFolderFromApi(created);
+      setFolders((prev) => [folder, ...prev]);
+      setNewFolderName('');
+      setShowNewDropdown(false);
+      setPendingFolderCreate(null);
+      showToast(`Created folder "${folder.name}"`, 'check-circle');
+    } catch (err) {
+      showToast(err.message || 'Could not create folder', 'info');
+    } finally {
+      setAclBusy(false);
+    }
+  };
+
+  const saveDocumentAccessRules = async () => {
+    if (!aclManageDoc) return;
+    setAclBusy(true);
+    try {
+      await api.documents.saveAcl(aclManageDoc.id, aclManageRules);
+      showToast(`Access rules saved for "${aclManageDoc.title}"`, 'check-circle');
+      setAclManageDoc(null);
+    } catch (err) {
+      showToast(err.message || 'Could not save access rules', 'info');
+    } finally {
+      setAclBusy(false);
+    }
+  };
+
+  const completePendingUpload = async () => {
+    if (!pendingUpload) return;
+    const { file, newDoc } = pendingUpload;
+    setAclBusy(true);
+    try {
+      const savedDoc = await api.documents.create({
+        title: newDoc.title,
+        institution: newDoc.institution,
+        academic_year: newDoc.year,
+        class_grade: newDoc.class,
+        subject: newDoc.subject,
+        timeline: newDoc.timeline,
+        file_type: newDoc.type,
+        file_size: newDoc.size,
+        owner: newDoc.owner,
+        section: newDoc.section,
+        role: newDoc.role,
+        folder_id: newDoc.folderId,
+        vault_section_id: newDoc.vaultSectionId || null,
+        access_rules: uploadAccessRules,
+      });
+      if (savedDoc?.id) {
+        newDoc.id = savedDoc.id;
+        if (file.size <= 2 * 1024 * 1024) {
+          try {
+            const data = await fileToBase64(file);
+            await api.documents.uploadBlob(savedDoc.id, {
+              content_type: file.type || 'application/octet-stream',
+              data,
+            });
+            newDoc.hasStorage = true;
+          } catch {
+            showToast(`"${newDoc.title}" saved without file bytes`, 'info');
+          }
+        }
+      }
+      setDocuments((prev) => [newDoc, ...prev]);
+      showToast(`Uploaded "${newDoc.title}" to Workspace`, 'check-circle');
+      setPendingUpload(null);
+      setShowNewDropdown(false);
+    } catch (err) {
+      showToast(err.message || 'Upload failed', 'info');
+    } finally {
+      setAclBusy(false);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -710,7 +982,7 @@ function App() {
       }
     })();
     return () => { cancelled = true; };
-  }, [workspaceInstitutionId, currentUser?.email]);
+  }, [workspaceInstitutionId, currentUser?.email, viewAsUserType, filterClass]);
 
   useEffect(() => {
     const activeId = getSelectedVaultSectionId(selectedNav);
@@ -752,7 +1024,7 @@ function App() {
       }
     })();
     return () => { cancelled = true; };
-  }, [workspaceInstitutionId, trashNavActive, currentUser?.email]);
+  }, [workspaceInstitutionId, trashNavActive, currentUser?.email, viewAsUserType, filterClass]);
 
   useEffect(() => {
     const target = location.state?.scrollTo;
@@ -765,13 +1037,6 @@ function App() {
     if (!currentUser || !(isLogin || isSignup)) return;
     goAfterAuth();
   }, [currentUser, isLogin, isSignup, location.state, navigate]);
-
-  useEffect(() => {
-    if (isCreatingFolder && inlineFolderInputRef.current) {
-      inlineFolderInputRef.current.focus();
-      inlineFolderInputRef.current.select();
-    }
-  }, [isCreatingFolder]);
 
   // Close new dropdown and context menus on click outside
   useEffect(() => {
@@ -960,10 +1225,10 @@ function App() {
       id: Date.now(),
       title: file.name,
       institution: workspaceInstitutionId,
-      year: "2026-2027",
-      class: "grade-10",
-      subject: "general",
-      timeline: "term-1",
+      year: filterYear || "2026-2027",
+      class: filterClass === 'all' ? 'class-10' : (filterClass || 'class-10'),
+      subject: filterSubject || "general",
+      timeline: filterTimeline || "term-1",
       type: type,
       size: file.size > 1024 * 1024 
         ? (file.size / (1024 * 1024)).toFixed(1) + ' MB'
@@ -978,66 +1243,8 @@ function App() {
       previewType: type === 'image' ? 'diagram-preview' : type === 'xlsx' ? 'sheet-preview' : type === 'code' ? 'code-preview' : 'pdf-text'
     };
 
-    // Attempt to persist to Cloudflare D1 API first
-    try {
-      const savedDoc = await api.documents.create({
-        title: newDoc.title,
-        institution: newDoc.institution,
-        academic_year: newDoc.year,
-        class_grade: newDoc.class,
-        subject: newDoc.subject,
-        timeline: newDoc.timeline,
-        file_type: newDoc.type,
-        file_size: newDoc.size,
-        owner: newDoc.owner,
-        section: newDoc.section,
-        role: newDoc.role,
-        folder_id: newDoc.folderId,
-        vault_section_id: newDoc.vaultSectionId || null,
-      });
-      if (savedDoc?.id) {
-        newDoc.id = savedDoc.id;
-        if (file.size <= 4 * 1024 * 1024) {
-          try {
-            const data = await fileToBase64(file);
-            await api.documents.uploadBlob(savedDoc.id, {
-              content_type: file.type || 'application/octet-stream',
-              data,
-            });
-            newDoc.hasStorage = true;
-          } catch {
-            showToast(`"${newDoc.title}" saved without file storage`, 'info');
-          }
-        }
-      }
-    } catch {
-      // If Cloudflare D1 API is unavailable, fallback to Supabase if configured
-      if (isSupabaseConfigured && supabase) {
-        try {
-          const { data, error } = await supabase.from('documents').insert([{
-            title: newDoc.title,
-            institution: newDoc.institution,
-            academic_year: newDoc.year,
-            class_grade: newDoc.class,
-            subject: newDoc.subject,
-            timeline: newDoc.timeline,
-            file_type: newDoc.type,
-            file_size: newDoc.size
-          }]).select();
-
-          if (error) {
-            console.error("Supabase insert error:", error);
-          } else if (data && data[0]) {
-            newDoc.id = data[0].id;
-          }
-        } catch (err) {
-          console.warn("Could not insert document to Supabase:", err);
-        }
-      }
-    }
-
-    setDocuments([newDoc, ...documents]);
-    showToast(`Uploaded "${newDoc.title}" to Workspace`, "check-circle");
+    setUploadAccessRules({ roles: ['admin', 'teacher', 'student'], class_grades: [] });
+    setPendingUpload({ file, newDoc });
     setShowNewDropdown(false);
     e.target.value = null;
   };
@@ -1131,59 +1338,6 @@ function App() {
       setDeleteSectionError('');
     } finally {
       setSectionDeleteBusy(false);
-    }
-  };
-
-  const handleCreateFolder = async (e) => {
-    if (e) e.preventDefault();
-    if (!canWriteWorkspace(currentUser, viewAsUserType)) return;
-    if (!newFolderName.trim()) {
-      setIsCreatingFolder(false);
-      return;
-    }
-
-    const folderName = newFolderName.trim();
-    const pathLabel = getFolderContextPath();
-    const applyFolder = (folder) => {
-      setFolders((prev) => [folder, ...prev]);
-      setNewFolderName('');
-      setIsCreatingFolder(false);
-      setShowNewDropdown(false);
-      showToast(`Created folder "${folder.name}"`, 'check-circle');
-    };
-
-    if (!currentUser?.email) {
-      applyFolder({
-        id: `folder-${Date.now()}`,
-        name: folderName,
-        path: pathLabel,
-        vaultSectionId: activeVaultSectionId || undefined,
-        parentFolderId: activeFolderId || undefined,
-      });
-      return;
-    }
-
-    try {
-      const created = await api.folders.create({
-        institution_id: workspaceInstitutionId,
-        name: folderName,
-        path_label: pathLabel,
-        vault_section_id: activeVaultSectionId || null,
-        parent_folder_id: activeFolderId || null,
-      });
-      applyFolder(mapFolderFromApi(created));
-    } catch (err) {
-      if (!shouldFallbackFromApi(err)) {
-        showToast(err.message || 'Could not create folder', 'info');
-        return;
-      }
-      applyFolder({
-        id: `folder-${Date.now()}`,
-        name: folderName,
-        path: pathLabel,
-        vaultSectionId: activeVaultSectionId || undefined,
-        parentFolderId: activeFolderId || undefined,
-      });
     }
   };
 
@@ -1910,14 +2064,15 @@ function App() {
 
   const getBreadcrumb = () => {
     const instName = filterInst === 'inst-1' ? 'St. Xavier High School' : filterInst === 'inst-2' ? 'Cambridge Global Academy' : 'All Institutions';
-    const className = filterClass === 'grade-10' ? 'Grade 10 - A' : filterClass === 'grade-11' ? 'Grade 11 - Science' : filterClass === 'grade-12' ? 'Grade 12 - Commerce' : 'All Classes';
+    const className = formatClassFilterLabel(filterClass);
+    const classForCrumb = className === 'All classes' ? 'All Classes' : className;
     const subName = filterSubject === 'all' ? 'All Subjects' : filterSubject.charAt(0).toUpperCase() + filterSubject.slice(1);
     const termName = filterTimeline === 'term-1' ? 'Term 1' : filterTimeline === 'term-2' ? 'Term 2' : 'All Terms';
-    return `${instName} / ${className} / ${subName} / ${termName}`;
+    return `${instName} / ${classForCrumb} / ${subName} / ${termName}`;
   };
 
   const getFolderContextPath = () => {
-    const classLabel = filterClass === 'grade-10' ? 'Grade 10' : filterClass === 'grade-11' ? 'Grade 11' : filterClass === 'grade-12' ? 'Grade 12' : 'All classes';
+    const classLabel = formatClassFilterLabel(filterClass);
     const subLabel = filterSubject === 'all' ? 'General' : filterSubject.charAt(0).toUpperCase() + filterSubject.slice(1);
     const termLabel = filterTimeline === 'term-1' ? 'Term 1' : filterTimeline === 'term-2' ? 'Term 2' : 'All terms';
     return `${classLabel} · ${subLabel} · ${termLabel}`;
@@ -1929,38 +2084,62 @@ function App() {
     return `${sub} · ${term}`;
   };
 
-  const renderAcademicFilterSelects = (className = '') => (
-    <div className={`academic-filter-row ${className}`.trim()}>
-      <select value={filterInst} onChange={(e) => setFilterInst(e.target.value)} aria-label="Institution">
-        <option value="all">All Institutions</option>
-        <option value="inst-1">St. Xavier High School</option>
-        <option value="inst-2">Cambridge Global Academy</option>
-      </select>
-      <select value={filterYear} onChange={(e) => setFilterYear(e.target.value)} aria-label="Academic Year">
-        <option value="2026-2027">2026 - 2027</option>
-        <option value="2025-2026">2025 - 2026</option>
-      </select>
-      <select value={filterClass} onChange={(e) => setFilterClass(e.target.value)} aria-label="Class">
-        <option value="all">All Classes</option>
-        <option value="grade-10">Grade 10 - A</option>
-        <option value="grade-11">Grade 11 - Science</option>
-        <option value="grade-12">Grade 12 - Commerce</option>
-      </select>
-      <select value={filterSubject} onChange={(e) => setFilterSubject(e.target.value)} aria-label="Subject">
-        <option value="all">All Subjects</option>
-        <option value="physics">Physics</option>
-        <option value="mathematics">Mathematics</option>
-        <option value="chemistry">Chemistry</option>
-        <option value="biology">Biology</option>
-        <option value="english">English</option>
-      </select>
-      <select value={filterTimeline} onChange={(e) => setFilterTimeline(e.target.value)} aria-label="Term">
-        <option value="all">All Terms</option>
-        <option value="term-1">Term 1</option>
-        <option value="term-2">Term 2</option>
-      </select>
-    </div>
-  );
+  const renderAcademicFilterSelects = (className = '', categoryTriggerLabels = false) => {
+    const wrapCategorySelect = (label, select) =>
+      categoryTriggerLabels ? (
+        <div className="academic-filter-select category-label-mode">
+          <span className="academic-filter-category-label">{label}</span>
+          {select}
+        </div>
+      ) : (
+        select
+      );
+
+    return (
+      <div className={`academic-filter-row ${className}`.trim()}>
+        {wrapCategorySelect(
+          'Institution',
+          <select value={filterInst} onChange={(e) => setFilterInst(e.target.value)} aria-label="Institution">
+            <option value="all">All Institutions</option>
+            <option value="inst-1">St. Xavier High School</option>
+            <option value="inst-2">Cambridge Global Academy</option>
+          </select>
+        )}
+        <select value={filterYear} onChange={(e) => setFilterYear(e.target.value)} aria-label="Academic Year">
+          <option value="2026-2027">2026 - 2027</option>
+          <option value="2025-2026">2025 - 2026</option>
+        </select>
+        {wrapCategorySelect(
+          'Class',
+          <select value={filterClass} onChange={(e) => setFilterClass(e.target.value)} aria-label="Class">
+            <option value="all">All classes</option>
+            {WORKSPACE_CLASS_FILTER_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>{opt.label}</option>
+            ))}
+          </select>
+        )}
+        {wrapCategorySelect(
+          'Subject',
+          <select value={filterSubject} onChange={(e) => setFilterSubject(e.target.value)} aria-label="Subject">
+            <option value="all">All Subjects</option>
+            <option value="physics">Physics</option>
+            <option value="mathematics">Mathematics</option>
+            <option value="chemistry">Chemistry</option>
+            <option value="biology">Biology</option>
+            <option value="english">English</option>
+          </select>
+        )}
+        {wrapCategorySelect(
+          'Term',
+          <select value={filterTimeline} onChange={(e) => setFilterTimeline(e.target.value)} aria-label="Term">
+            <option value="all">All Terms</option>
+            <option value="term-1">Term 1</option>
+            <option value="term-2">Term 2</option>
+          </select>
+        )}
+      </div>
+    );
+  };
 
   const effectiveUserType = getEffectiveUserType(currentUser, viewAsUserType);
   const workspaceCanWrite = canWriteWorkspace(currentUser, viewAsUserType);
@@ -2217,12 +2396,12 @@ function App() {
                       </select>
                     </div>
                     <div className="filter-group">
-                      <label><Users /> Class / Grade</label>
-                      <select value={filterClass} onChange={(e) => setFilterClass(e.target.value)}>
-                        <option value="all">All Classes</option>
-                        <option value="grade-10">Grade 10 - Section A</option>
-                        <option value="grade-11">Grade 11 - Science</option>
-                        <option value="grade-12">Grade 12 - Commerce</option>
+                      <label><Users /> Class</label>
+                      <select value={filterClass} onChange={(e) => setFilterClass(e.target.value)} aria-label="Class">
+                        <option value="all">All classes</option>
+                        {WORKSPACE_CLASS_FILTER_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>{opt.label}</option>
+                        ))}
                       </select>
                     </div>
                     <div className="filter-group">
@@ -2287,7 +2466,7 @@ function App() {
                               title: file.name.replace(/\.[^/.]+$/, ""),
                               institution: filterInst === 'all' ? 'inst-1' : filterInst,
                               year: filterYear === 'all' ? '2026-2027' : filterYear,
-                              class: filterClass === 'all' ? 'grade-10' : filterClass,
+                              class: filterClass === 'all' ? 'class-10' : filterClass,
                               subject: filterSubject === 'all' ? 'physics' : filterSubject,
                               timeline: filterTimeline === 'all' ? 'term-1' : filterTimeline,
                               type: 'pdf',
@@ -2424,8 +2603,12 @@ function App() {
                     <button 
                       className="dropdown-item" 
                       onClick={() => {
-                        setIsCreatingFolder(true);
-                        setNewFolderName("Untitled folder");
+                        setFolderCreateAccessRules({ roles: ['admin', 'teacher', 'student'], class_grades: [] });
+                        setNewFolderName('Untitled folder');
+                        setPendingFolderCreate({
+                          vaultSectionId: activeVaultSectionId || null,
+                          parentFolderId: activeFolderId || null,
+                        });
                         setShowNewDropdown(false);
                         setSuggestedFoldersOpen(true);
                       }}
@@ -2624,7 +2807,7 @@ function App() {
                 </div>
 
                 <div className="workspace-academic-filters-bar">
-                  {renderAcademicFilterSelects('workspace-academic-filters')}
+                  {renderAcademicFilterSelects('workspace-academic-filters', true)}
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm clear-filters-btn"
@@ -2641,7 +2824,7 @@ function App() {
                     className="create-filter-btn"
                     onClick={() => {
                       setFilterCategory("class");
-                      setFilterVal("grade-10");
+                      setFilterVal("class-10");
                       setShowCreateFilterModal(true);
                     }}
                   >
@@ -2695,57 +2878,18 @@ function App() {
                 {/* Section 1: Folders */}
                 {(activeFolderId === null || workspaceChildFolders.length > 0) && (
                   <div className="gdrive-section">
-                    <div 
-                      className="gdrive-section-title"
-                      onClick={() => setSuggestedFoldersOpen(!suggestedFoldersOpen)}
-                    >
-                      {suggestedFoldersOpen ? <ChevronDown size={18} /> : <ChevronRight size={18} />}
-                      <span>{activeFolderId ? 'Subfolders' : 'Folders'}</span>
-                    </div>
+                    {activeFolderId !== null && (
+                      <div
+                        className="gdrive-section-title"
+                        onClick={() => setSuggestedFoldersOpen(!suggestedFoldersOpen)}
+                      >
+                        {suggestedFoldersOpen ? <ChevronDown size={18} /> : <ChevronRight size={18} />}
+                        <span>Subfolders</span>
+                      </div>
+                    )}
 
-                    {suggestedFoldersOpen && (
+                    {(activeFolderId === null || suggestedFoldersOpen) && (
                       <div className="gdrive-folders-grid">
-                        {workspaceCanWrite && isCreatingFolder && activeFolderId === null && (
-                          <div className="gdrive-folder-card inline-create-folder-card" onClick={(e) => e.stopPropagation()}>
-                            <div className="folder-icon-circle creating-icon">
-                              <Folder size={18} />
-                            </div>
-                            <form className="inline-folder-form" onSubmit={handleCreateFolder}>
-                              <input 
-                                ref={inlineFolderInputRef}
-                                type="text" 
-                                className="inline-folder-input"
-                                placeholder="Folder name"
-                                value={newFolderName}
-                                onChange={(e) => setNewFolderName(e.target.value)}
-                                autoFocus
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Escape') {
-                                    setIsCreatingFolder(false);
-                                    setNewFolderName("");
-                                  }
-                                }}
-                              />
-                              <div className="inline-folder-actions">
-                                <button type="submit" className="inline-action-btn check-btn" title="Create folder">
-                                  <Check size={14} />
-                                </button>
-                                <button 
-                                  type="button" 
-                                  className="inline-action-btn cancel-btn" 
-                                  title="Cancel"
-                                  onClick={() => {
-                                    setIsCreatingFolder(false);
-                                    setNewFolderName("");
-                                  }}
-                                >
-                                  <X size={14} />
-                                </button>
-                              </div>
-                            </form>
-                          </div>
-                        )}
-
                         {foldersForGrid.map(folder => (
                           <div 
                             key={folder.id} 
@@ -2757,7 +2901,18 @@ function App() {
                             </div>
                             <div className="folder-text-meta">
                               <div className="folder-main-title" title={folder.name}>{folder.name}</div>
-                              <div className="folder-sub-path">{folder.path || getFolderContextPath()}</div>
+                              {String(folder.path || '').trim() ? (
+                                <div className="folder-sub-path">{folder.path}</div>
+                              ) : null}
+                              {activeFolderId === null && (
+                                <div className="folder-access-tags">
+                                  {folderAccessTags(folder).map((tag) => (
+                                    <span key={tag.key} className="folder-access-tag">
+                                      {tag.label}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
                             </div>
                             
                             {/* Folder 3-dots Menu */}
@@ -2824,6 +2979,19 @@ function App() {
 
                                       <button
                                         className="context-menu-item"
+                                        onClick={() => {
+                                          openFolderAccessRules(folder);
+                                          setActiveMenuFolderId(null);
+                                        }}
+                                      >
+                                        <div className="item-icon-box">
+                                          <ShieldCheck size={16} />
+                                        </div>
+                                        <span className="item-label">Access rules</span>
+                                      </button>
+
+                                      <button
+                                        className="context-menu-item"
                                         onClick={() => openOrganizeForFolder(folder)}
                                       >
                                         <div className="item-icon-box">
@@ -2878,7 +3046,8 @@ function App() {
                   </div>
                 )}
 
-                {/* Section 2: Suggested Files */}
+                {/* Section 2: Files (inside a folder only) */}
+                {activeFolderId !== null && (
                 <div className="gdrive-section">
                   <div className="gdrive-files-section-header">
                     <div 
@@ -3036,6 +3205,19 @@ function App() {
                                               <ChevronRight size={14} className="item-chevron-right" />
                                             </button>
 
+                                            <button
+                                              className="context-menu-item"
+                                              onClick={() => {
+                                                openDocumentAccessRules(doc);
+                                                setActiveMenuDocId(null);
+                                              }}
+                                            >
+                                              <div className="item-icon-box">
+                                                <ShieldCheck size={16} />
+                                              </div>
+                                              <span className="item-label">Access rules</span>
+                                            </button>
+
                                             <button 
                                               className="context-menu-item"
                                               onClick={() => openOrganizeForDoc(doc)}
@@ -3176,6 +3358,7 @@ function App() {
                     </>
                   )}
                 </div>
+                )}
               </div>
             </main>
           </div>
@@ -3796,6 +3979,101 @@ function App() {
               setSharingDoc(null);
             }}>
               Done
+            </button>
+          </div>
+        </Modal>
+      )}
+
+      {pendingUpload && (
+        <Modal
+          title={`Access rules — ${pendingUpload.newDoc.title}`}
+          icon={ShieldCheck}
+          cardClassName="modal--scroll-body"
+          onClose={() => setPendingUpload(null)}
+        >
+          <div className="modal-scroll-body">
+            <AccessRulesEditor rules={uploadAccessRules} onChange={setUploadAccessRules} />
+          </div>
+          <div className="modal-actions-footer">
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setPendingUpload(null)} disabled={aclBusy}>
+              Cancel
+            </button>
+            <button type="button" className="btn btn-primary btn-sm" onClick={completePendingUpload} disabled={aclBusy}>
+              {aclBusy ? 'Uploading…' : 'Upload'}
+            </button>
+          </div>
+        </Modal>
+      )}
+
+      {aclManageDoc && (
+        <Modal title={`Access rules — ${aclManageDoc.title}`} icon={ShieldCheck} onClose={() => setAclManageDoc(null)}>
+          <AccessRulesEditor rules={aclManageRules} onChange={setAclManageRules} />
+          <div className="modal-actions-footer">
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setAclManageDoc(null)} disabled={aclBusy}>
+              Cancel
+            </button>
+            <button type="button" className="btn btn-primary btn-sm" onClick={saveDocumentAccessRules} disabled={aclBusy}>
+              {aclBusy ? 'Saving…' : 'Save'}
+            </button>
+          </div>
+        </Modal>
+      )}
+
+      {pendingFolderCreate && (
+        <Modal
+          title="New folder"
+          icon={Folder}
+          cardClassName="modal--scroll-body"
+          onClose={() => {
+            if (!aclBusy) {
+              setPendingFolderCreate(null);
+              setNewFolderName('');
+            }
+          }}
+        >
+          <div className="modal-scroll-body">
+            <div className="move-modal-body">
+              <label className="filter-select-small" htmlFor="new-folder-name">Folder name</label>
+              <input
+                id="new-folder-name"
+                type="text"
+                className="share-select"
+                value={newFolderName}
+                onChange={(e) => setNewFolderName(e.target.value)}
+                autoFocus
+                required
+              />
+            </div>
+            <AccessRulesEditor rules={folderCreateAccessRules} onChange={setFolderCreateAccessRules} />
+          </div>
+          <div className="modal-actions-footer">
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => {
+                setPendingFolderCreate(null);
+                setNewFolderName('');
+              }}
+              disabled={aclBusy}
+            >
+              Cancel
+            </button>
+            <button type="button" className="btn btn-primary btn-sm" onClick={completePendingFolderCreate} disabled={aclBusy}>
+              {aclBusy ? 'Saving…' : 'Save'}
+            </button>
+          </div>
+        </Modal>
+      )}
+
+      {aclManageFolder && (
+        <Modal title={`Access rules — ${aclManageFolder.name}`} icon={ShieldCheck} onClose={() => setAclManageFolder(null)}>
+          <AccessRulesEditor rules={aclManageFolderRules} onChange={setAclManageFolderRules} />
+          <div className="modal-actions-footer">
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setAclManageFolder(null)} disabled={aclBusy}>
+              Cancel
+            </button>
+            <button type="button" className="btn btn-primary btn-sm" onClick={saveFolderAccessRules} disabled={aclBusy}>
+              {aclBusy ? 'Saving…' : 'Save'}
             </button>
           </div>
         </Modal>

@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS documents (
     deleted_at DATETIME,
     storage_key TEXT,
     content_type TEXT,
+    file_blob BLOB,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 

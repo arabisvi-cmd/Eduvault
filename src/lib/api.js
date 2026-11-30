@@ -4,6 +4,8 @@
 const API_BASE = '/api';
 const TOKEN_KEY = 'eduvault_token';
 const USER_KEY = 'eduvault_user';
+const VIEW_AS_KEY = 'eduvault_view_as';
+const VIEW_AS_CLASS_KEY = 'eduvault_view_as_class';
 
 async function safeFetch(url, options = {}) {
   // In Node/jsdom test environments without an origin, guard against relative URL failures
@@ -21,10 +23,42 @@ function getStoredToken() {
   }
 }
 
+function getViewAsContext() {
+  try {
+    return {
+      type: localStorage.getItem(VIEW_AS_KEY) || '',
+      classGrade: localStorage.getItem(VIEW_AS_CLASS_KEY) || '',
+    };
+  } catch {
+    return { type: '', classGrade: '' };
+  }
+}
+
+function setViewAsContext(userType, classGrade) {
+  try {
+    const type = String(userType || '').trim();
+    if (type && type !== 'admin') {
+      localStorage.setItem(VIEW_AS_KEY, type);
+      if (classGrade) localStorage.setItem(VIEW_AS_CLASS_KEY, String(classGrade).trim());
+      else localStorage.removeItem(VIEW_AS_CLASS_KEY);
+    } else {
+      localStorage.removeItem(VIEW_AS_KEY);
+      localStorage.removeItem(VIEW_AS_CLASS_KEY);
+    }
+  } catch {
+    // ignore
+  }
+}
+
 function authHeaders(extra = {}) {
   const headers = { 'Content-Type': 'application/json', ...extra };
   const token = getStoredToken();
   if (token) headers.Authorization = `Bearer ${token}`;
+  const viewAs = getViewAsContext();
+  if (viewAs.type) {
+    headers['X-View-As'] = viewAs.type;
+    if (viewAs.classGrade) headers['X-View-As-Class'] = viewAs.classGrade;
+  }
   return headers;
 }
 
@@ -52,6 +86,8 @@ async function parseApiJson(res) {
 }
 
 export const api = {
+  setViewAsContext,
+
   // Authentication
   auth: {
     async login(email, password) {
@@ -194,7 +230,41 @@ export const api = {
       const token = getStoredToken();
       if (!token) return null;
       const params = new URLSearchParams({ access_token: token });
+      const viewAs = getViewAsContext();
+      if (viewAs.type) {
+        params.set('view_as', viewAs.type);
+        if (viewAs.classGrade) params.set('view_as_class', viewAs.classGrade);
+      }
       return `${API_BASE}/documents/${encodeURIComponent(id)}/download?${params.toString()}`;
+    },
+
+    async getAcl(id) {
+      const res = await safeFetch(`${API_BASE}/documents/${encodeURIComponent(id)}/acl`, {
+        headers: authHeaders(),
+      });
+      const data = await parseApiJson(res);
+      return data.data || { roles: [], class_grades: [] };
+    },
+
+    async saveAcl(id, access_rules) {
+      const res = await safeFetch(`${API_BASE}/documents/${encodeURIComponent(id)}/acl`, {
+        method: 'PUT',
+        headers: authHeaders(),
+        body: JSON.stringify(access_rules),
+      });
+      const data = await parseApiJson(res);
+      return data.data;
+    },
+  },
+
+  roster: {
+    async listClassGrades(institutionId) {
+      const res = await safeFetch(
+        `${API_BASE}/roster/class-grades?institution_id=${encodeURIComponent(institutionId)}`,
+        { headers: authHeaders() }
+      );
+      const data = await parseApiJson(res);
+      return data.data || [];
     },
   },
 
@@ -253,6 +323,24 @@ export const api = {
         method: 'PATCH',
         headers: authHeaders(),
         body: JSON.stringify(payload),
+      });
+      const data = await parseApiJson(res);
+      return data.data;
+    },
+
+    async getAcl(id) {
+      const res = await safeFetch(`${API_BASE}/folders/${encodeURIComponent(id)}/acl`, {
+        headers: authHeaders(),
+      });
+      const data = await parseApiJson(res);
+      return data.data || { roles: [], class_grades: [] };
+    },
+
+    async saveAcl(id, access_rules) {
+      const res = await safeFetch(`${API_BASE}/folders/${encodeURIComponent(id)}/acl`, {
+        method: 'PUT',
+        headers: authHeaders(),
+        body: JSON.stringify(access_rules),
       });
       const data = await parseApiJson(res);
       return data.data;

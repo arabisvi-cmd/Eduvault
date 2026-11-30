@@ -48,6 +48,8 @@ Users filter the library by these dimensions (plus custom filters and search). B
 
 The product vision includes **granular access**: teachers publish, administrators audit, students and parents view designated timelines. Demo content tags documents with roles such as `students`, `teaching_staff`, and `non_teaching_staff`. **Row-level policies and full RBAC are roadmap** (Phase 2); today, API document listing is largely open where implemented.
 
+**Design spec:** [RBAC-FILES-AND-TAGS.md](./RBAC-FILES-AND-TAGS.md) — file tags, user-type rules, D1 ACL rollout (mirrors Betelgeuse **EduVault → RBAC files tags and user visibility**).
+
 ### Two surfaces
 
 1. **Home** (`currentView === 'home'`) — hero, interactive workspace preview, R&D roadmap.
