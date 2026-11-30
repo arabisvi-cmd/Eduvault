@@ -15,6 +15,7 @@ function renderApp(initialPath = '/') {
 
 vi.mock('./lib/api', () => ({
   api: {
+    setViewAsContext: vi.fn(),
     auth: {
       login: vi.fn().mockRejectedValue(new TypeError('Failed to fetch')),
       signup: vi.fn().mockRejectedValue(new TypeError('Failed to fetch')),
@@ -26,8 +27,31 @@ vi.mock('./lib/api', () => ({
       updateProfile: vi.fn().mockRejectedValue(new TypeError('Failed to fetch')),
     },
     documents: {
-      list: vi.fn().mockResolvedValue([]),
+      list: vi.fn().mockRejectedValue(new TypeError('Failed to fetch')),
       create: vi.fn().mockResolvedValue({}),
+      patch: vi.fn().mockResolvedValue({}),
+      uploadBlob: vi.fn().mockResolvedValue({ success: true }),
+      downloadUrl: vi.fn().mockReturnValue(null),
+    },
+    vaultSections: {
+      list: vi.fn().mockResolvedValue([]),
+      create: vi.fn().mockRejectedValue(new TypeError('Failed to fetch')),
+      delete: vi.fn().mockRejectedValue(new TypeError('Failed to fetch')),
+    },
+    folders: {
+      list: vi.fn().mockResolvedValue([]),
+      create: vi.fn().mockResolvedValue({
+        id: 'folder-test-1',
+        name: 'Biology Field Work',
+        institution_id: 'inst-1',
+        path_label: 'Class 10',
+        vault_section_id: null,
+        parent_folder_id: null,
+        access_rules: { roles: ['admin', 'teacher', 'student'], class_grades: [] },
+      }),
+      patch: vi.fn().mockRejectedValue(new TypeError('Failed to fetch')),
+      getAcl: vi.fn().mockResolvedValue({ roles: [], class_grades: [] }),
+      saveAcl: vi.fn().mockResolvedValue({ roles: [], class_grades: [] }),
     },
   },
 }));
@@ -115,17 +139,15 @@ describe('EduVault App Rendering & Navigation tests', () => {
     });
   });
 
-  it('should filter documents when typing in the hero search bar', () => {
+  it('should filter documents when typing in the hero search bar', async () => {
     renderApp();
+    await waitFor(() => {
+      expect(screen.getByText('Mid-Term Physics Study Guide')).toBeInTheDocument();
+    });
 
-    // Get hero search input
     const searchInput = screen.getByTestId('hero-search-input');
-    expect(searchInput).toBeInTheDocument();
-
-    // Type a specific term e.g., 'Optics'
     fireEvent.change(searchInput, { target: { value: 'Optics' } });
 
-    // Verify list updates
     expect(screen.getByText('Optics Formulas & Cheat Sheet')).toBeInTheDocument();
     expect(screen.queryByText('Mid-Term Physics Study Guide')).not.toBeInTheDocument();
   });
@@ -142,25 +164,23 @@ describe('EduVault App Rendering & Navigation tests', () => {
 
     expect(screen.getByTestId('workspace-context-title')).toHaveTextContent(/St\. Xavier High School/);
     expect(screen.getByTestId('workspace-context-title')).toHaveTextContent(/Physics/);
-    expect(screen.getByText('Suggested folders')).toBeInTheDocument();
-    expect(screen.getByText('Suggested files')).toBeInTheDocument();
-    
-    // Check for academic folders
+    expect(screen.queryByText('Folders')).not.toBeInTheDocument();
+    expect(screen.queryByText('Files')).not.toBeInTheDocument();
+
+    // Check for academic folders (home shows folders only)
     expect(screen.getByText('Physics Lecture Slides')).toBeInTheDocument();
     expect(screen.getByText('Chemistry Lab Exercises')).toBeInTheDocument();
     expect(screen.getByText('Mathematics Problem Sets')).toBeInTheDocument();
     expect(screen.getByText('Administrative Circulars')).toBeInTheDocument();
     expect(screen.getByText('Term 1 Question Banks')).toBeInTheDocument();
-
-    // Check for academic files
-    expect(screen.getAllByText('Mid-Term Physics Study Guide')[0]).toBeInTheDocument();
-    expect(screen.getAllByText('Thermodynamics Lab Report Template')[0]).toBeInTheDocument();
     expect(screen.getByText('14.2 GB of 100 GB library used')).toBeInTheDocument();
   });
 
   it('should toggle view mode between grid and list in Drive workspace', async () => {
     renderApp();
     await loginTestUser();
+
+    fireEvent.click(screen.getByText('Physics Lecture Slides'));
 
     // Find List view button
     const listBtn = screen.getByTitle('List view');
@@ -187,42 +207,34 @@ describe('EduVault App Rendering & Navigation tests', () => {
     // Click the Back button
     fireEvent.click(backBtn);
 
-    // Verify we are back on root and suggested folders are visible
-    expect(screen.getByText('Suggested folders')).toBeInTheDocument();
+    // Verify we are back on root (folders only, no section title)
+    expect(screen.getByText('Chemistry Lab Exercises')).toBeInTheDocument();
+    expect(screen.queryByText('Folders')).not.toBeInTheDocument();
   });
 
-  it('should show inline folder card in Suggested folders when clicking New folder', async () => {
+  it('should create a folder from the combined new-folder modal', async () => {
     renderApp();
     await loginTestUser();
 
-    // Navigate to Workspace
-    // Open New dropdown
-    const newBtn = screen.getByRole('button', { name: /New/i });
-    fireEvent.click(newBtn);
+    fireEvent.click(screen.getByRole('button', { name: /New/i }));
+    fireEvent.click(screen.getByText('New folder'));
 
-    // Click New folder
-    const newFolderDropdownItem = screen.getByText('New folder');
-    fireEvent.click(newFolderDropdownItem);
+    expect(screen.getByRole('heading', { name: /New folder/i })).toBeInTheDocument();
+    const nameInput = screen.getByLabelText(/Folder name/i);
+    fireEvent.change(nameInput, { target: { value: 'Biology Field Work' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Save$/i }));
 
-    // Verify inline input is displayed inside the suggested folders area
-    const inlineInput = screen.getByPlaceholderText('Folder name');
-    expect(inlineInput).toBeInTheDocument();
-
-    // Type a new name and submit
-    fireEvent.change(inlineInput, { target: { value: 'Biology Field Work' } });
-    const checkBtn = screen.getByTitle(/Create folder/i);
-    fireEvent.click(checkBtn);
-
-    // Verify new folder appears in the folders list
-    expect(screen.getByText('Biology Field Work')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByText('Biology Field Work')).toBeInTheDocument();
+    });
   });
 
   it('should display file action options matching reference image when clicking 3 dots on a file card', async () => {
     renderApp();
     await loginTestUser();
 
-    // Navigate to Workspace
-    // Click the 3-dots button on the first file card
+    fireEvent.click(screen.getByText('Physics Lecture Slides'));
+
     const moreBtns = screen.getAllByTitle('More actions');
     expect(moreBtns.length).toBeGreaterThan(0);
     fireEvent.click(moreBtns[0]);
@@ -260,11 +272,11 @@ describe('EduVault App Rendering & Navigation tests', () => {
     expect(screen.getByText('Download')).toBeInTheDocument();
     expect(screen.getByText('Rename')).toBeInTheDocument();
     expect(screen.getByText('Share')).toBeInTheDocument();
+    expect(screen.getByText('Organize')).toBeInTheDocument();
     expect(screen.getByText('Folder information')).toBeInTheDocument();
     expect(screen.getByText('Move to trash')).toBeInTheDocument();
 
     // Verify excluded options are not present
-    expect(screen.queryByText('Organize')).not.toBeInTheDocument();
     expect(screen.queryByText('Open with')).not.toBeInTheDocument();
     expect(screen.queryByText('Make a copy')).not.toBeInTheDocument();
 
@@ -287,7 +299,7 @@ describe('EduVault App Rendering & Navigation tests', () => {
     expect(screen.getByText('Create Custom Filter')).toBeInTheDocument();
 
     // Verify dimension options exist
-    expect(screen.getByText('Class / Grade')).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Class' })).toBeInTheDocument();
     expect(screen.getByText('Section')).toBeInTheDocument();
     expect(screen.getByText('Teaching Staff')).toBeInTheDocument();
     expect(screen.getByText('Non-Teaching Staff')).toBeInTheDocument();
@@ -295,16 +307,16 @@ describe('EduVault App Rendering & Navigation tests', () => {
     expect(screen.getByText('Report Cards & Grades')).toBeInTheDocument();
     expect(screen.getByText('Question Papers & Banks')).toBeInTheDocument();
 
-    // Apply the filter (default Class / Grade: Grade 10)
+    // Apply the filter (default Class: Class 10)
     const applyBtn = screen.getByRole('button', { name: /Apply Filter/i });
     fireEvent.click(applyBtn);
 
     // Verify active custom chip appears
-    expect(screen.getAllByText(/Class \/ Grade: Grade 10/i)[0]).toBeInTheDocument();
+    expect(screen.getAllByText(/Class: Class 10/i)[0]).toBeInTheDocument();
 
     const clearFiltersBtn = screen.getByRole('button', { name: /Clear filters/i });
     fireEvent.click(clearFiltersBtn);
-    expect(screen.queryByText(/Class \/ Grade: Grade 10/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Class: Class 10/i)).not.toBeInTheDocument();
   });
 });
 

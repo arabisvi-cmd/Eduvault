@@ -78,8 +78,51 @@ npx wrangler d1 execute eduvault-db --remote --file=./d1-migrate-existing.sql
 Then add your email to the roster before sign-up:
 
 ```sql
-INSERT OR IGNORE INTO user_directory (email, user_type, institution)
-VALUES ('you@school.edu', 'teacher', 'inst-1');
+INSERT OR IGNORE INTO user_directory (email, user_type, institution, class_grade)
+VALUES ('you@school.edu', 'teacher', 'inst-1', NULL);
+INSERT OR IGNORE INTO user_directory (email, user_type, institution, class_grade)
+VALUES ('student@school.edu', 'student', 'inst-1', 'grade-10');
+```
+
+---
+
+## 3c. Vault sections & folders (workspace structure)
+
+After the base schema, run [d1-migrate-vault-structure.sql](./d1-migrate-vault-structure.sql) once (local and remote), same wrangler `d1 execute` commands as in §3b.
+
+This adds `vault_sections`, `folders`, and default **inst-1** library folders (safe to re-run).
+
+On an **older** `documents` table without `vault_section_id`, also run once:
+
+```bash
+npx wrangler d1 execute eduvault-db --local --file=./d1-migrate-documents-vault-section-id.sql
+```
+
+If that fails with **duplicate column name: vault_section_id**, the column is already there — you are done.
+
+Run [d1-migrate-documents-trash.sql](./d1-migrate-documents-trash.sql) once for workspace trash (`deleted_at` on documents).
+
+Run [d1-migrate-sessions.sql](./d1-migrate-sessions.sql) for API session tokens (PR3).
+
+Run [d1-migrate-roster-class-grade.sql](./d1-migrate-roster-class-grade.sql) for student file visibility (PR4).
+
+Run [d1-migrate-resource-acl.sql](./d1-migrate-resource-acl.sql) for explicit `resource_acl` (PR5).
+
+Run [d1-migrate-documents-storage-key.sql](./d1-migrate-documents-storage-key.sql) for R2 file pointers (PR6).
+
+### R2 bucket (PR6)
+
+```bash
+npx wrangler r2 bucket create eduvault-vault
+```
+
+`wrangler.toml` binds it as `VAULT`. Uploads store blobs at `{institution}/{documentId}`; download uses session `access_token` query param.
+
+Example ACL (share a folder with all students in grade 10):
+
+```sql
+INSERT INTO resource_acl (id, resource_type, resource_id, principal_type, principal_value, permission)
+VALUES ('acl-1', 'folder', 'your-folder-id', 'class_grade', 'grade-10', 'read');
 ```
 
 ---
