@@ -661,6 +661,13 @@ function App() {
   const [newUserInstitution, setNewUserInstitution] = useState('inst-1');
   const [newUserClass, setNewUserClass] = useState('class-10');
   const [newUserDivision, setNewUserDivision] = useState('');
+  const [editingRosterUser, setEditingRosterUser] = useState(null);
+  const [editUserName, setEditUserName] = useState('');
+  const [editUserEmail, setEditUserEmail] = useState('');
+  const [editUserType, setEditUserType] = useState('student');
+  const [editUserInstitution, setEditUserInstitution] = useState('inst-1');
+  const [editUserClass, setEditUserClass] = useState('class-10');
+  const [editUserDivision, setEditUserDivision] = useState('');
 
   const [colorTheme, setColorTheme] = useState(() => {
     if (typeof document !== 'undefined') {
@@ -815,6 +822,46 @@ function App() {
     if (!isAdminUsers || !currentUser || !isAdminUser(currentUser)) return;
     loadAdminUsers();
   }, [isAdminUsers, currentUser?.email]);
+
+  const openEditRosterUser = (row) => {
+    setEditingRosterUser(row);
+    setEditUserName(row.full_name || '');
+    setEditUserEmail(row.email);
+    setEditUserType(row.user_type || 'student');
+    setEditUserInstitution(row.institution || 'inst-1');
+    setEditUserClass(row.class_grade || 'class-10');
+    setEditUserDivision(row.class_division || '');
+    setAdminUsersError('');
+  };
+
+  const handleUpdateRosterUser = async (e) => {
+    e.preventDefault();
+    if (!editingRosterUser) return;
+    setAdminUserNotice('');
+    setAdminUsersError('');
+    if (editUserType === 'student' && !editUserClass) {
+      setAdminUsersError('Class is required for students.');
+      return;
+    }
+    setAdminUserBusy(true);
+    try {
+      await api.admin.updateUser(editingRosterUser.email, {
+        full_name: editUserName.trim(),
+        email: editUserEmail.trim(),
+        user_type: editUserType,
+        institution: editUserInstitution,
+        class_grade: editUserType === 'student' ? editUserClass : '',
+        class_division: editUserDivision.trim(),
+      });
+      setAdminUserNotice(`Updated ${editUserEmail.trim()}.`);
+      setEditingRosterUser(null);
+      await loadAdminUsers();
+    } catch (err) {
+      setAdminUsersError(err.message || 'Could not update user');
+    } finally {
+      setAdminUserBusy(false);
+    }
+  };
 
   const handleCreateRosterUser = async (e) => {
     e.preventDefault();
@@ -3552,6 +3599,7 @@ function App() {
                           <th>Class</th>
                           <th>Division</th>
                           <th>Account</th>
+                          <th aria-label="Actions" />
                         </tr>
                       </thead>
                       <tbody>
@@ -3564,6 +3612,15 @@ function App() {
                             <td>{row.class_grade ? formatClassFilterLabel(row.class_grade) : '—'}</td>
                             <td>{row.class_division || '—'}</td>
                             <td>{row.registered ? 'Registered' : 'Roster only'}</td>
+                            <td>
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={() => openEditRosterUser(row)}
+                              >
+                                Edit
+                              </button>
+                            </td>
                           </tr>
                         ))}
                       </tbody>
@@ -3577,6 +3634,69 @@ function App() {
             </div>
           </section>
         )}
+      {editingRosterUser && (
+        <Modal
+          title="Edit user"
+          icon={Pencil}
+          cardClassName="modal--admin-edit-user"
+          onClose={() => {
+            if (!adminUserBusy) setEditingRosterUser(null);
+          }}
+        >
+          <form id="admin-edit-roster-user-form" onSubmit={handleUpdateRosterUser}>
+            <div className="move-modal-body">
+              <div className="admin-user-form-grid admin-user-form-grid--modal">
+                  <label className="form-group">
+                    <span className="filter-select-small">Full name</span>
+                    <input type="text" className="share-select" value={editUserName} onChange={(e) => setEditUserName(e.target.value)} />
+                  </label>
+                  <label className="form-group">
+                    <span className="filter-select-small">Email</span>
+                    <input type="email" className="share-select" value={editUserEmail} onChange={(e) => setEditUserEmail(e.target.value)} required />
+                  </label>
+                  <label className="form-group">
+                    <span className="filter-select-small">User type</span>
+                    <select className="share-select" value={editUserType} onChange={(e) => setEditUserType(e.target.value)}>
+                      {ADMIN_USER_TYPE_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="form-group">
+                    <span className="filter-select-small">Institution</span>
+                    <select className="share-select" value={editUserInstitution} onChange={(e) => setEditUserInstitution(e.target.value)}>
+                      {INSTITUTION_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  {editUserType === 'student' && (
+                    <label className="form-group">
+                      <span className="filter-select-small">Class</span>
+                      <select className="share-select" value={editUserClass} onChange={(e) => setEditUserClass(e.target.value)} required>
+                        {ACL_CLASS_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>{opt.label}</option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  <label className="form-group">
+                    <span className="filter-select-small">Division (optional)</span>
+                    <input type="text" className="share-select" value={editUserDivision} onChange={(e) => setEditUserDivision(e.target.value)} placeholder="Section A" />
+                  </label>
+              </div>
+            </div>
+          </form>
+          <div className="modal-actions-footer">
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditingRosterUser(null)} disabled={adminUserBusy}>
+              Cancel
+            </button>
+            <button type="submit" form="admin-edit-roster-user-form" className="btn btn-primary btn-sm" disabled={adminUserBusy}>
+              {adminUserBusy ? 'Saving…' : 'Save'}
+            </button>
+          </div>
+        </Modal>
+      )}
         {isAccount && currentUser && (
           <section className="account-section">
             <div className="container account-page">

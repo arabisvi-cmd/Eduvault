@@ -41,6 +41,7 @@ vi.mock('./lib/api', () => ({
     admin: {
       listUsers: vi.fn().mockResolvedValue([]),
       createUser: vi.fn().mockResolvedValue({ email: 'new@school.edu' }),
+      updateUser: vi.fn().mockResolvedValue({ email: 'new@school.edu' }),
     },
     folders: {
       list: vi.fn().mockResolvedValue([]),

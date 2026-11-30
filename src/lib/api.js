@@ -273,6 +273,16 @@ export const api = {
       const data = await parseApiJson(res);
       return data.data;
     },
+
+    async updateUser(email, payload) {
+      const res = await safeFetch(`${API_BASE}/admin/users/${encodeURIComponent(email)}`, {
+        method: 'PUT',
+        headers: authHeaders(),
+        body: JSON.stringify({ ...payload, email: payload.email || email }),
+      });
+      const data = await parseApiJson(res);
+      return data.data;
+    },
   },
 
   roster: {

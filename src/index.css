@@ -821,6 +821,11 @@ html[data-theme="light"] .workspace-sidebar .filter-group select {
     }
 }
 
+.container.account-page.admin-users-page {
+    max-width: 1200px;
+    width: 100%;
+}
+
 .admin-users-page .admin-user-form-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
@@ -828,13 +833,87 @@ html[data-theme="light"] .workspace-sidebar .filter-group select {
     margin-bottom: 1rem;
 }
 
+.admin-user-form-grid--modal {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 1rem;
+    margin-bottom: 0;
+}
+
+.admin-user-form-grid--modal .form-group .filter-select-small {
+    display: block;
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    margin-bottom: 0.35rem;
+}
+
 .admin-users-table-wrap {
-    overflow-x: auto;
+    overflow-x: visible;
 }
 
 .admin-users-table {
     width: 100%;
-    font-size: 0.85rem;
+    table-layout: fixed;
+    font-size: 0.82rem;
+}
+
+.admin-users-table th,
+.admin-users-table td {
+    padding: 0.55rem 0.65rem;
+    vertical-align: middle;
+}
+
+.admin-users-table th:nth-child(1),
+.admin-users-table td:nth-child(1) {
+    width: 11%;
+}
+
+.admin-users-table th:nth-child(2),
+.admin-users-table td:nth-child(2) {
+    width: 22%;
+    word-break: break-word;
+}
+
+.admin-users-table th:nth-child(3),
+.admin-users-table td:nth-child(3) {
+    width: 10%;
+}
+
+.admin-users-table th:nth-child(4),
+.admin-users-table td:nth-child(4) {
+    width: 14%;
+}
+
+.admin-users-table th:nth-child(5),
+.admin-users-table td:nth-child(5) {
+    width: 8%;
+}
+
+.admin-users-table th:nth-child(6),
+.admin-users-table td:nth-child(6) {
+    width: 8%;
+}
+
+.admin-users-table th:nth-child(7),
+.admin-users-table td:nth-child(7) {
+    width: 11%;
+}
+
+.admin-users-table th:nth-child(8),
+.admin-users-table td:nth-child(8) {
+    width: 7%;
+    white-space: nowrap;
+}
+
+.admin-users-table tr {
+    cursor: default;
+}
+
+@media (max-width: 900px) {
+    .admin-users-table-wrap {
+        overflow-x: auto;
+    }
 }
 
 .account-page-alert {
@@ -3269,6 +3348,11 @@ html[data-theme="light"] .user-account-signout:hover {
 
 .gdrive-move-modal-card.modal--scroll-body {
     max-height: min(90vh, 640px);
+}
+
+/* Edit roster user: full form visible (incl. student class), no inner scroll */
+.gdrive-move-modal-card.modal--admin-edit-user {
+    max-height: min(92vh, 50rem);
 }
 
 .gdrive-move-modal-card.modal--scroll-body .modal-header-standard {
