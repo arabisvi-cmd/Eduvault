@@ -257,6 +257,34 @@ export const api = {
     },
   },
 
+  admin: {
+    async listUsers() {
+      const res = await safeFetch(`${API_BASE}/admin/users`, { headers: authHeaders() });
+      const data = await parseApiJson(res);
+      return data.data || [];
+    },
+
+    async createUser(payload) {
+      const res = await safeFetch(`${API_BASE}/admin/users`, {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify(payload),
+      });
+      const data = await parseApiJson(res);
+      return data.data;
+    },
+
+    async updateUser(email, payload) {
+      const res = await safeFetch(`${API_BASE}/admin/users/${encodeURIComponent(email)}`, {
+        method: 'PUT',
+        headers: authHeaders(),
+        body: JSON.stringify({ ...payload, email: payload.email || email }),
+      });
+      const data = await parseApiJson(res);
+      return data.data;
+    },
+  },
+
   roster: {
     async listClassGrades(institutionId) {
       const res = await safeFetch(

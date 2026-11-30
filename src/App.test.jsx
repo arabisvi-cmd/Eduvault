@@ -38,6 +38,11 @@ vi.mock('./lib/api', () => ({
       create: vi.fn().mockRejectedValue(new TypeError('Failed to fetch')),
       delete: vi.fn().mockRejectedValue(new TypeError('Failed to fetch')),
     },
+    admin: {
+      listUsers: vi.fn().mockResolvedValue([]),
+      createUser: vi.fn().mockResolvedValue({ email: 'new@school.edu' }),
+      updateUser: vi.fn().mockResolvedValue({ email: 'new@school.edu' }),
+    },
     folders: {
       list: vi.fn().mockResolvedValue([]),
       create: vi.fn().mockResolvedValue({
