@@ -629,7 +629,7 @@ function App() {
   const [currentUser, setCurrentUser] = useState(null); // { email, full_name, user_type }
   const [viewAsUserType, setViewAsUserType] = useState(null); // admin preview: null => own admin view
   const [viewAsMenuOpen, setViewAsMenuOpen] = useState(false);
-  const [accountMenuDismissed, setAccountMenuDismissed] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const [pwdCurrent, setPwdCurrent] = useState("");
   const [pwdNew, setPwdNew] = useState("");
@@ -1173,6 +1173,11 @@ function App() {
 
   // Close new dropdown and context menus on click outside
   useEffect(() => {
+    setAccountMenuOpen(false);
+    setViewAsMenuOpen(false);
+  }, [location.pathname]);
+
+  useEffect(() => {
     function handleClickOutside(event) {
       if (newDropdownRef.current && !newDropdownRef.current.contains(event.target)) {
         setShowNewDropdown(false);
@@ -1183,7 +1188,8 @@ function App() {
       if (!event.target.closest('.folder-menu-wrapper')) {
         setActiveMenuFolderId(null);
       }
-      if (!event.target.closest('.user-account-submenu-wrap')) {
+      if (!event.target.closest('.user-account-menu')) {
+        setAccountMenuOpen(false);
         setViewAsMenuOpen(false);
       }
     }
@@ -1895,6 +1901,20 @@ function App() {
     }
   };
 
+  const dismissAccountMenu = () => {
+    setAccountMenuOpen(false);
+    setViewAsMenuOpen(false);
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+  };
+
+  const onAccountMenuAction = (action) => (e) => {
+    e.preventDefault();
+    dismissAccountMenu();
+    action();
+  };
+
   const openAccount = () => {
     if (!requireAuth()) return;
     setAccountNotice("");
@@ -2102,11 +2122,6 @@ function App() {
       setViewAsUserType(null);
     } else {
       setViewAsUserType(typeKey);
-    }
-    setViewAsMenuOpen(false);
-    setAccountMenuDismissed(true);
-    if (document.activeElement instanceof HTMLElement) {
-      document.activeElement.blur();
     }
     showToast(`Viewing as ${formatUserTypeLabel(typeKey)}`, 'info');
   };
@@ -2365,22 +2380,34 @@ function App() {
             {currentUser ? (
               <div className="user-profile-header">
                 <div
-                  className={`user-account-menu${accountMenuDismissed ? ' is-dismissed' : ''}`}
-                  onMouseLeave={() => setAccountMenuDismissed(false)}
+                  className={`user-account-menu${accountMenuOpen ? ' is-open' : ''}`}
+                  onMouseEnter={() => setAccountMenuOpen(true)}
+                  onMouseLeave={() => {
+                    setAccountMenuOpen(false);
+                    setViewAsMenuOpen(false);
+                  }}
                 >
                   <button
                     type="button"
                     className="btn btn-secondary user-account-trigger"
                     aria-haspopup="menu"
+                    aria-expanded={accountMenuOpen}
                     aria-label="Account menu"
-                    onFocus={() => setAccountMenuDismissed(false)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') dismissAccountMenu();
+                      if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setAccountMenuOpen(true);
+                      }
+                    }}
                   >
                     <UserAvatar user={currentUser} size={16} />
                     <span>{userDisplayName(currentUser)}</span>
                     <ChevronDown size={16} className="user-account-chevron" aria-hidden="true" />
                   </button>
+                  {accountMenuOpen ? (
                   <div className="user-account-dropdown" role="menu">
-                    <button type="button" className="dropdown-item" role="menuitem" onClick={openAccount}>
+                    <button type="button" className="dropdown-item" role="menuitem" onClick={onAccountMenuAction(openAccount)}>
                       <User size={16} />
                       <span>Account</span>
                     </button>
@@ -2410,7 +2437,7 @@ function App() {
                                 type="button"
                                 className={`dropdown-item user-view-as-option${isActive ? ' active' : ''}`}
                                 role="menuitem"
-                                onClick={() => handleViewAsSelect(typeKey)}
+                                onClick={onAccountMenuAction(() => handleViewAsSelect(typeKey))}
                               >
                                 {isActive ? <Check size={16} /> : <span className="user-view-as-option-spacer" aria-hidden="true" />}
                                 <span>{formatUserTypeLabel(typeKey)}</span>
@@ -2424,7 +2451,7 @@ function App() {
                       type="button"
                       className="dropdown-item"
                       role="menuitem"
-                      onClick={() => navigate('/account')}
+                      onClick={onAccountMenuAction(() => navigate('/account'))}
                     >
                       <Settings size={16} />
                       <span>Settings</span>
@@ -2434,7 +2461,7 @@ function App() {
                         type="button"
                         className="dropdown-item"
                         role="menuitem"
-                        onClick={() => navigate('/admin/users')}
+                        onClick={onAccountMenuAction(() => navigate('/admin/users'))}
                       >
                         <Users size={16} />
                         <span>User management</span>
@@ -2445,12 +2472,13 @@ function App() {
                       type="button"
                       className="dropdown-item user-account-signout"
                       role="menuitem"
-                      onClick={() => setShowLogoutConfirm(true)}
+                      onClick={onAccountMenuAction(() => setShowLogoutConfirm(true))}
                     >
                       <LogOut size={16} />
                       <span>Sign out</span>
                     </button>
                   </div>
+                  ) : null}
                 </div>
               </div>
             ) : (

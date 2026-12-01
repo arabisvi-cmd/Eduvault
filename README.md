@@ -10,9 +10,11 @@ Secure workspace for **academic documents** — organize and find class and admi
 
 ```bash
 npm install
-npm run dev:api   # terminal 1 — Cloudflare Worker + D1 on :8787 (/api)
-npm run dev       # terminal 2 — Vite UI (proxies /api → :8787)
+npm run dev:api   # terminal 1 — Worker + D1 on :8787 (add --remote for prod D1; see CLOUDFLARE_D1_SETUP.md)
+npm run dev       # terminal 2 — Vite UI on :5173 (proxies /api → :8787) — use this for latest UI
 ```
+
+Use **http://localhost:5173** for development (live React source). **http://localhost:8787** serves the last `npm run build` in `dist/` until you rebuild.
 
 ```bash
 npm run test
