@@ -341,6 +341,8 @@ const ADMIN_USER_TYPE_OPTIONS = [
   { value: 'non_teaching_staff', label: 'Working staff' },
 ];
 
+const INACTIVITY_LOGOUT_MS = 30 * 60 * 1000;
+
 const VAULT_SECTION_SUGGESTIONS = [
   'Textbooks',
   'Notebooks',
@@ -711,7 +713,7 @@ function App() {
   const [filterVal, setFilterVal] = useState("class-10");
   
   // Folders & Modal states
-  const [folders, setFolders] = useState(INITIAL_FOLDERS);
+  const [folders, setFolders] = useState([]);
   const [activeFolderId, setActiveFolderId] = useState(null);
   const [newFolderName, setNewFolderName] = useState("");
   const [selectedFileForPreview, setSelectedFileForPreview] = useState(null);
@@ -1106,11 +1108,10 @@ function App() {
         ]);
         if (cancelled) return;
         setVaultSections(sections.map(mapSectionFromApi));
-        if (folderRows.length > 0) {
-          setFolders(folderRows.map(mapFolderFromApi));
-        }
+        setFolders(folderRows.map(mapFolderFromApi));
       } catch {
-        // API offline: keep in-memory seed folders / sections
+        if (cancelled) return;
+        setFolders(INITIAL_FOLDERS);
       }
     })();
     return () => { cancelled = true; };
@@ -2059,7 +2060,7 @@ function App() {
     }
   };
 
-  const handleLogout = async () => {
+  const handleLogout = async (toastMessage = 'Logged out successfully') => {
     api.auth.logout();
     if (isSupabaseConfigured && supabase) {
       try {
@@ -2070,9 +2071,31 @@ function App() {
     }
     setCurrentUser(null);
     setViewAsUserType(null);
-    showToast("Logged out successfully", "info");
+    showToast(toastMessage, 'info');
     navigate('/');
   };
+
+  const handleLogoutRef = useRef(handleLogout);
+  handleLogoutRef.current = handleLogout;
+
+  useEffect(() => {
+    if (!currentUser?.email) return undefined;
+    let timer;
+    const reset = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        handleLogoutRef.current('Signed out after 30 minutes of inactivity');
+      }, INACTIVITY_LOGOUT_MS);
+    };
+    const opts = { passive: true, capture: true };
+    const events = ['mousedown', 'keydown', 'scroll', 'touchstart', 'click'];
+    for (const e of events) window.addEventListener(e, reset, opts);
+    reset();
+    return () => {
+      window.clearTimeout(timer);
+      for (const e of events) window.removeEventListener(e, reset, opts);
+    };
+  }, [currentUser?.email]);
 
   const handleViewAsSelect = (typeKey) => {
     if (typeKey === 'admin') {
