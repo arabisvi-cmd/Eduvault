@@ -461,7 +461,7 @@ function mapDocumentFromApi(doc) {
     vaultSectionId: doc.vault_section_id || undefined,
     isTrash: Boolean(doc.deleted_at),
     hasStorage: Boolean(doc.storage_key || doc.has_file || doc.file_blob),
-    previewType: fileType === 'image' ? 'diagram-preview' : fileType === 'xlsx' ? 'sheet-preview' : fileType === 'code' ? 'code-preview' : 'pdf-text',
+    previewType: fileType === 'image' ? 'image-preview' : fileType === 'xlsx' ? 'sheet-preview' : fileType === 'code' ? 'code-preview' : 'pdf-text',
   };
 }
 
@@ -1379,7 +1379,7 @@ function App() {
       role: "students",
       folderId: activeFolderId,
       vaultSectionId: activeVaultSectionId || undefined,
-      previewType: type === 'image' ? 'diagram-preview' : type === 'xlsx' ? 'sheet-preview' : type === 'code' ? 'code-preview' : 'pdf-text'
+      previewType: type === 'image' ? 'image-preview' : type === 'xlsx' ? 'sheet-preview' : type === 'code' ? 'code-preview' : 'pdf-text'
     };
 
     setUploadAccessRules({ roles: ['admin', 'teacher', 'student'], class_grades: [] });
@@ -2176,13 +2176,29 @@ function App() {
   const renderCardThumbnail = (doc) => {
     const subjectCaps = doc.subject.charAt(0).toUpperCase() + doc.subject.slice(1);
     switch (doc.previewType) {
+      case 'image-preview': {
+        const src = doc.hasStorage ? api.documents.downloadUrl(doc.id) : null;
+        return (
+          <div className="thumb-preview image-file-thumb">
+            {src ? (
+              <img
+                src={src}
+                alt=""
+                loading="lazy"
+                draggable={false}
+                onError={(e) => {
+                  e.currentTarget.hidden = true;
+                }}
+              />
+            ) : null}
+          </div>
+        );
+      }
       case 'diagram-preview':
         return (
           <div className="thumb-preview diagram-thumb">
-            <div className="diagram-header"><span>{subjectCaps}</span></div>
             <div className="thumb-doc-caption" title={doc.title}>{doc.title}</div>
             <div className="diagram-body">
-              <div className="cell-circle"><div className="nucleus"></div></div>
               <div className="diagram-labels"><div className="diag-line"></div><div className="diag-line short"></div></div>
             </div>
           </div>
@@ -3578,7 +3594,7 @@ function App() {
                   </button>
                 </div>
                 <p className="account-page-subtitle">
-                  School roster (`user_directory`) and registered accounts. New users can sign up after you add them here.
+                  Add new users here.
                 </p>
               </div>
 
@@ -4200,13 +4216,6 @@ function App() {
                 <h3>{selectedFileForPreview.title}</h3>
               </div>
               <div className="modal-header-actions">
-                <button 
-                  className="btn btn-primary btn-sm"
-                  onClick={() => handleDownloadDocument(selectedFileForPreview)}
-                >
-                  <Download size={16} />
-                  <span>Download</span>
-                </button>
                 <button className="modal-close-icon-btn" onClick={() => setSelectedFileForPreview(null)}>
                   <X size={20} />
                 </button>
@@ -4217,8 +4226,15 @@ function App() {
             </div>
             <div className="preview-modal-meta">
               <div className="meta-pill"><span>Size:</span> {selectedFileForPreview.size}</div>
-              <div className="meta-pill"><span>Owner:</span> {selectedFileForPreview.owner}</div>
               <div className="meta-pill"><span>Date:</span> {selectedFileForPreview.date}</div>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm preview-modal-download"
+                onClick={() => handleDownloadDocument(selectedFileForPreview)}
+              >
+                <Download size={16} />
+                <span>Download</span>
+              </button>
             </div>
           </div>
         </div>

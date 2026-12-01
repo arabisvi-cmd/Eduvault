@@ -2796,6 +2796,20 @@ html[data-theme="light"] .user-account-signout:hover {
     box-sizing: border-box;
 }
 
+.image-file-thumb {
+    background: #000;
+    overflow: hidden;
+    padding: 0;
+    min-height: 100%;
+}
+
+.image-file-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
 /* Diagram Preview */
 .diagram-thumb {
     background: rgba(15, 23, 42, 0.6);
@@ -3149,9 +3163,15 @@ html[data-theme="light"] .user-account-signout:hover {
 
 .preview-modal-meta {
     display: flex;
+    flex-wrap: wrap;
+    align-items: center;
     gap: 1rem;
     padding: 1.25rem 1.5rem;
     border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.preview-modal-meta .preview-modal-download {
+    margin-left: auto;
 }
 
 .meta-pill {
