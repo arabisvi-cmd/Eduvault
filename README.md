@@ -10,7 +10,8 @@ Secure workspace for **academic documents** — organize and find class and admi
 
 ```bash
 npm install
-npm run dev
+npm run dev:api   # terminal 1 — Cloudflare Worker + D1 on :8787 (/api)
+npm run dev       # terminal 2 — Vite UI (proxies /api → :8787)
 ```
 
 ```bash

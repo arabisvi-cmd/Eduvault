@@ -22,7 +22,7 @@ function canWriteWorkspace(user) {
   return t === 'admin' || t === 'teacher';
 }
 
-const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const SESSION_TTL_MS = 30 * 60 * 1000;
 
 function bearerToken(request) {
   const auth = request.headers.get('Authorization') || '';
@@ -57,6 +57,10 @@ async function getActorFromToken(env, token) {
     await revokeSession(env, token);
     return null;
   }
+  const newExpires = new Date(Date.now() + SESSION_TTL_MS).toISOString();
+  await env.DB.prepare('UPDATE sessions SET expires_at = ? WHERE token = ?')
+    .bind(newExpires, token)
+    .run();
   const user = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(session.user_id).first();
   if (!user) return null;
   return await syncUserTypeFromRoster(env, user);

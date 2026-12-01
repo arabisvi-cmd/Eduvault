@@ -44,7 +44,7 @@ vi.mock('./lib/api', () => ({
       updateUser: vi.fn().mockResolvedValue({ email: 'new@school.edu' }),
     },
     folders: {
-      list: vi.fn().mockResolvedValue([]),
+      list: vi.fn().mockRejectedValue(new TypeError('Failed to fetch')),
       create: vi.fn().mockResolvedValue({
         id: 'folder-test-1',
         name: 'Biology Field Work',
