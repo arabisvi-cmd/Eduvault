@@ -1396,8 +1396,7 @@ html[data-theme="light"] .account-delete-btn {
     transition: transform 0.2s ease, opacity 0.15s ease;
 }
 
-.user-account-menu:hover .user-account-chevron,
-.user-account-menu:focus-within .user-account-chevron {
+.user-account-menu.is-open .user-account-chevron {
     transform: rotate(180deg);
     opacity: 1;
 }
@@ -1416,11 +1415,18 @@ html[data-theme="light"] .account-delete-btn {
     border-radius: 12px;
     box-shadow: var(--dropdown-shadow);
     z-index: 120;
-    opacity: 0;
-    visibility: hidden;
-    transform: translateY(4px);
-    pointer-events: none;
-    transition: opacity 0.18s ease, transform 0.18s ease, visibility 0.18s;
+    opacity: 1;
+    visibility: visible;
+    transform: translateY(0);
+    pointer-events: auto;
+    animation: account-dropdown-in 0.18s ease;
+}
+
+@keyframes account-dropdown-in {
+    from {
+        opacity: 0;
+        transform: translateY(4px);
+    }
 }
 
 .user-account-dropdown::before {
@@ -1430,27 +1436,6 @@ html[data-theme="light"] .account-delete-btn {
     right: 0;
     top: -0.65rem;
     height: 0.65rem;
-}
-
-.user-account-menu:hover .user-account-dropdown,
-.user-account-menu:focus-within .user-account-dropdown {
-    opacity: 1;
-    visibility: visible;
-    transform: translateY(0);
-    pointer-events: auto;
-}
-
-.user-account-menu.is-dismissed .user-account-dropdown,
-.user-account-menu.is-dismissed:hover .user-account-dropdown,
-.user-account-menu.is-dismissed:focus-within .user-account-dropdown {
-    opacity: 0;
-    visibility: hidden;
-    transform: translateY(4px);
-    pointer-events: none;
-}
-
-.user-account-menu.is-dismissed .user-account-chevron {
-    transform: rotate(0deg);
 }
 
 .user-account-dropdown .dropdown-item svg {
@@ -2811,6 +2796,20 @@ html[data-theme="light"] .user-account-signout:hover {
     box-sizing: border-box;
 }
 
+.image-file-thumb {
+    background: #000;
+    overflow: hidden;
+    padding: 0;
+    min-height: 100%;
+}
+
+.image-file-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
 /* Diagram Preview */
 .diagram-thumb {
     background: rgba(15, 23, 42, 0.6);
@@ -3164,9 +3163,15 @@ html[data-theme="light"] .user-account-signout:hover {
 
 .preview-modal-meta {
     display: flex;
+    flex-wrap: wrap;
+    align-items: center;
     gap: 1rem;
     padding: 1.25rem 1.5rem;
     border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.preview-modal-meta .preview-modal-download {
+    margin-left: auto;
 }
 
 .meta-pill {

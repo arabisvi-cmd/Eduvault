@@ -461,7 +461,7 @@ function mapDocumentFromApi(doc) {
     vaultSectionId: doc.vault_section_id || undefined,
     isTrash: Boolean(doc.deleted_at),
     hasStorage: Boolean(doc.storage_key || doc.has_file || doc.file_blob),
-    previewType: fileType === 'image' ? 'diagram-preview' : fileType === 'xlsx' ? 'sheet-preview' : fileType === 'code' ? 'code-preview' : 'pdf-text',
+    previewType: fileType === 'image' ? 'image-preview' : fileType === 'xlsx' ? 'sheet-preview' : fileType === 'code' ? 'code-preview' : 'pdf-text',
   };
 }
 
@@ -629,7 +629,7 @@ function App() {
   const [currentUser, setCurrentUser] = useState(null); // { email, full_name, user_type }
   const [viewAsUserType, setViewAsUserType] = useState(null); // admin preview: null => own admin view
   const [viewAsMenuOpen, setViewAsMenuOpen] = useState(false);
-  const [accountMenuDismissed, setAccountMenuDismissed] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const [pwdCurrent, setPwdCurrent] = useState("");
   const [pwdNew, setPwdNew] = useState("");
@@ -1173,6 +1173,11 @@ function App() {
 
   // Close new dropdown and context menus on click outside
   useEffect(() => {
+    setAccountMenuOpen(false);
+    setViewAsMenuOpen(false);
+  }, [location.pathname]);
+
+  useEffect(() => {
     function handleClickOutside(event) {
       if (newDropdownRef.current && !newDropdownRef.current.contains(event.target)) {
         setShowNewDropdown(false);
@@ -1183,7 +1188,8 @@ function App() {
       if (!event.target.closest('.folder-menu-wrapper')) {
         setActiveMenuFolderId(null);
       }
-      if (!event.target.closest('.user-account-submenu-wrap')) {
+      if (!event.target.closest('.user-account-menu')) {
+        setAccountMenuOpen(false);
         setViewAsMenuOpen(false);
       }
     }
@@ -1373,7 +1379,7 @@ function App() {
       role: "students",
       folderId: activeFolderId,
       vaultSectionId: activeVaultSectionId || undefined,
-      previewType: type === 'image' ? 'diagram-preview' : type === 'xlsx' ? 'sheet-preview' : type === 'code' ? 'code-preview' : 'pdf-text'
+      previewType: type === 'image' ? 'image-preview' : type === 'xlsx' ? 'sheet-preview' : type === 'code' ? 'code-preview' : 'pdf-text'
     };
 
     setUploadAccessRules({ roles: ['admin', 'teacher', 'student'], class_grades: [] });
@@ -1895,6 +1901,20 @@ function App() {
     }
   };
 
+  const dismissAccountMenu = () => {
+    setAccountMenuOpen(false);
+    setViewAsMenuOpen(false);
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+  };
+
+  const onAccountMenuAction = (action) => (e) => {
+    e.preventDefault();
+    dismissAccountMenu();
+    action();
+  };
+
   const openAccount = () => {
     if (!requireAuth()) return;
     setAccountNotice("");
@@ -2103,11 +2123,6 @@ function App() {
     } else {
       setViewAsUserType(typeKey);
     }
-    setViewAsMenuOpen(false);
-    setAccountMenuDismissed(true);
-    if (document.activeElement instanceof HTMLElement) {
-      document.activeElement.blur();
-    }
     showToast(`Viewing as ${formatUserTypeLabel(typeKey)}`, 'info');
   };
 
@@ -2161,13 +2176,29 @@ function App() {
   const renderCardThumbnail = (doc) => {
     const subjectCaps = doc.subject.charAt(0).toUpperCase() + doc.subject.slice(1);
     switch (doc.previewType) {
+      case 'image-preview': {
+        const src = doc.hasStorage ? api.documents.downloadUrl(doc.id) : null;
+        return (
+          <div className="thumb-preview image-file-thumb">
+            {src ? (
+              <img
+                src={src}
+                alt=""
+                loading="lazy"
+                draggable={false}
+                onError={(e) => {
+                  e.currentTarget.hidden = true;
+                }}
+              />
+            ) : null}
+          </div>
+        );
+      }
       case 'diagram-preview':
         return (
           <div className="thumb-preview diagram-thumb">
-            <div className="diagram-header"><span>{subjectCaps}</span></div>
             <div className="thumb-doc-caption" title={doc.title}>{doc.title}</div>
             <div className="diagram-body">
-              <div className="cell-circle"><div className="nucleus"></div></div>
               <div className="diagram-labels"><div className="diag-line"></div><div className="diag-line short"></div></div>
             </div>
           </div>
@@ -2365,22 +2396,34 @@ function App() {
             {currentUser ? (
               <div className="user-profile-header">
                 <div
-                  className={`user-account-menu${accountMenuDismissed ? ' is-dismissed' : ''}`}
-                  onMouseLeave={() => setAccountMenuDismissed(false)}
+                  className={`user-account-menu${accountMenuOpen ? ' is-open' : ''}`}
+                  onMouseEnter={() => setAccountMenuOpen(true)}
+                  onMouseLeave={() => {
+                    setAccountMenuOpen(false);
+                    setViewAsMenuOpen(false);
+                  }}
                 >
                   <button
                     type="button"
                     className="btn btn-secondary user-account-trigger"
                     aria-haspopup="menu"
+                    aria-expanded={accountMenuOpen}
                     aria-label="Account menu"
-                    onFocus={() => setAccountMenuDismissed(false)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') dismissAccountMenu();
+                      if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setAccountMenuOpen(true);
+                      }
+                    }}
                   >
                     <UserAvatar user={currentUser} size={16} />
                     <span>{userDisplayName(currentUser)}</span>
                     <ChevronDown size={16} className="user-account-chevron" aria-hidden="true" />
                   </button>
+                  {accountMenuOpen ? (
                   <div className="user-account-dropdown" role="menu">
-                    <button type="button" className="dropdown-item" role="menuitem" onClick={openAccount}>
+                    <button type="button" className="dropdown-item" role="menuitem" onClick={onAccountMenuAction(openAccount)}>
                       <User size={16} />
                       <span>Account</span>
                     </button>
@@ -2410,7 +2453,7 @@ function App() {
                                 type="button"
                                 className={`dropdown-item user-view-as-option${isActive ? ' active' : ''}`}
                                 role="menuitem"
-                                onClick={() => handleViewAsSelect(typeKey)}
+                                onClick={onAccountMenuAction(() => handleViewAsSelect(typeKey))}
                               >
                                 {isActive ? <Check size={16} /> : <span className="user-view-as-option-spacer" aria-hidden="true" />}
                                 <span>{formatUserTypeLabel(typeKey)}</span>
@@ -2424,7 +2467,7 @@ function App() {
                       type="button"
                       className="dropdown-item"
                       role="menuitem"
-                      onClick={() => navigate('/account')}
+                      onClick={onAccountMenuAction(() => navigate('/account'))}
                     >
                       <Settings size={16} />
                       <span>Settings</span>
@@ -2434,7 +2477,7 @@ function App() {
                         type="button"
                         className="dropdown-item"
                         role="menuitem"
-                        onClick={() => navigate('/admin/users')}
+                        onClick={onAccountMenuAction(() => navigate('/admin/users'))}
                       >
                         <Users size={16} />
                         <span>User management</span>
@@ -2445,12 +2488,13 @@ function App() {
                       type="button"
                       className="dropdown-item user-account-signout"
                       role="menuitem"
-                      onClick={() => setShowLogoutConfirm(true)}
+                      onClick={onAccountMenuAction(() => setShowLogoutConfirm(true))}
                     >
                       <LogOut size={16} />
                       <span>Sign out</span>
                     </button>
                   </div>
+                  ) : null}
                 </div>
               </div>
             ) : (
@@ -3550,7 +3594,7 @@ function App() {
                   </button>
                 </div>
                 <p className="account-page-subtitle">
-                  School roster (`user_directory`) and registered accounts. New users can sign up after you add them here.
+                  Add new users here.
                 </p>
               </div>
 
@@ -4172,13 +4216,6 @@ function App() {
                 <h3>{selectedFileForPreview.title}</h3>
               </div>
               <div className="modal-header-actions">
-                <button 
-                  className="btn btn-primary btn-sm"
-                  onClick={() => handleDownloadDocument(selectedFileForPreview)}
-                >
-                  <Download size={16} />
-                  <span>Download</span>
-                </button>
                 <button className="modal-close-icon-btn" onClick={() => setSelectedFileForPreview(null)}>
                   <X size={20} />
                 </button>
@@ -4189,8 +4226,15 @@ function App() {
             </div>
             <div className="preview-modal-meta">
               <div className="meta-pill"><span>Size:</span> {selectedFileForPreview.size}</div>
-              <div className="meta-pill"><span>Owner:</span> {selectedFileForPreview.owner}</div>
               <div className="meta-pill"><span>Date:</span> {selectedFileForPreview.date}</div>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm preview-modal-download"
+                onClick={() => handleDownloadDocument(selectedFileForPreview)}
+              >
+                <Download size={16} />
+                <span>Download</span>
+              </button>
             </div>
           </div>
         </div>
