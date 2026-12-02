@@ -1,11 +1,11 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { 
   ShieldCheck, Mail, ArrowRight, Filter, School, Calendar, 
   Users, BookOpen, Clock, Search, UploadCloud, FileText, 
   FileSpreadsheet, FileCheck, CheckCircle, Circle, Info, FolderOpen,
   Lock, ArrowLeft, LogIn, UserPlus, ChevronRight, Plus,
   Trash2, Folder, Image, Download, Home, HardDrive,
-  Star, Cloud, MoreVertical, LayoutGrid, List, ChevronDown,
+  Star, Cloud, MoreVertical, LayoutGrid, ChevronDown,
   Film, FileCode, Archive, X, Check, Sun, Moon,
   Share2, FolderInput, Copy, Pencil, ExternalLink, RotateCcw,
   User, Settings, LogOut, PanelLeft, PanelLeftClose, Eye
@@ -13,6 +13,8 @@ import {
 import { useLocation, useNavigate } from 'react-router-dom';
 import { supabase, isSupabaseConfigured } from './lib/supabase';
 import { api } from './lib/api';
+import { useResizableColumns, TableColGroup, ResizableTh } from './useResizableColumns';
+import { formatDocumentAccessSummary, formatFolderAccessSummary } from './folderAccessSummary';
 
 const INITIAL_FOLDERS = [
   { id: "folder-1", name: "Physics Lecture Slides", path: "Grade 10 · Physics · Term 1" },
@@ -381,6 +383,35 @@ function isFolderDescendantOf(folders, ancestorId, folderId) {
   return false;
 }
 
+const TRASH_RETENTION_DAYS = 30;
+
+function formatFolderPathLabel(folders, folder) {
+  const parts = [];
+  let current = folder;
+  const seen = new Set();
+  while (current) {
+    parts.unshift(current.name);
+    if (!current.parentFolderId || seen.has(current.parentFolderId)) break;
+    seen.add(current.parentFolderId);
+    current = folders.find((f) => f.id === current.parentFolderId);
+  }
+  return parts.join(' / ') || folder.path || 'My workspace';
+}
+
+function formatDocOriginalPath(doc, folders) {
+  if (!doc.folderId) return doc.path || 'My workspace';
+  const folder = folders.find((f) => f.id === doc.folderId);
+  return folder ? formatFolderPathLabel(folders, folder) : 'My workspace';
+}
+
+function trashDaysRemaining(deletedAt) {
+  if (!deletedAt) return TRASH_RETENTION_DAYS;
+  const deletedMs = new Date(deletedAt).getTime();
+  if (!Number.isFinite(deletedMs)) return TRASH_RETENTION_DAYS;
+  const elapsedDays = Math.floor((Date.now() - deletedMs) / 86400000);
+  return Math.max(0, TRASH_RETENTION_DAYS - elapsedDays);
+}
+
 function mapFolderFromApi(row) {
   const accessRules = row.access_rules || row.accessRules;
   return {
@@ -389,6 +420,8 @@ function mapFolderFromApi(row) {
     path: row.path_label || row.path || '',
     vaultSectionId: row.vault_section_id || undefined,
     parentFolderId: row.parent_folder_id || undefined,
+    isTrash: Boolean(row.deleted_at),
+    deletedAt: row.deleted_at || null,
     accessRules: accessRules
       ? {
           roles: accessRules.roles || [],
@@ -396,25 +429,6 @@ function mapFolderFromApi(row) {
         }
       : { roles: [], class_grades: [] },
   };
-}
-
-function folderAccessTags(folder) {
-  const rules = folder.accessRules;
-  if (!rules?.roles?.length && !rules?.class_grades?.length) {
-    return [{ key: 'open', label: 'Open' }];
-  }
-  const tags = [];
-  for (const opt of ACL_ROLE_OPTIONS) {
-    if (rules.roles.includes(opt.id)) tags.push({ key: opt.id, label: opt.label });
-  }
-  const grades = [...rules.class_grades].sort(
-    (a, b) => Number(a.replace('class-', '')) - Number(b.replace('class-', ''))
-  );
-  for (const cg of grades) {
-    const opt = ACL_CLASS_OPTIONS.find((o) => o.value === cg);
-    tags.push({ key: cg, label: opt?.label || cg });
-  }
-  return tags;
 }
 
 function mapSectionFromApi(row) {
@@ -460,8 +474,17 @@ function mapDocumentFromApi(doc) {
     folderId: doc.folder_id || doc.folderId || null,
     vaultSectionId: doc.vault_section_id || undefined,
     isTrash: Boolean(doc.deleted_at),
+    deletedAt: doc.deleted_at || null,
     hasStorage: Boolean(doc.storage_key || doc.has_file || doc.file_blob),
-    previewType: fileType === 'image' ? 'diagram-preview' : fileType === 'xlsx' ? 'sheet-preview' : fileType === 'code' ? 'code-preview' : 'pdf-text',
+    previewType: fileType === 'image' ? 'image-preview' : fileType === 'xlsx' ? 'sheet-preview' : fileType === 'code' ? 'code-preview' : 'pdf-text',
+    accessRules: (() => {
+      const accessRules = doc.access_rules || doc.accessRules;
+      if (!accessRules) return undefined;
+      return {
+        roles: accessRules.roles || [],
+        class_grades: accessRules.class_grades || [],
+      };
+    })(),
   };
 }
 
@@ -620,7 +643,8 @@ function App() {
   const navigate = useNavigate();
   const location = useLocation();
   const isHome = location.pathname === '/';
-  const isWorkspace = location.pathname === '/workspace';
+  const isWorkspace = location.pathname === '/workspace' || location.pathname === '/workspace/trash';
+  const trashNavActive = location.pathname === '/workspace/trash';
   const isLogin = location.pathname === '/login';
   const isSignup = location.pathname === '/signup';
   const isAccount = location.pathname === '/account';
@@ -629,7 +653,7 @@ function App() {
   const [currentUser, setCurrentUser] = useState(null); // { email, full_name, user_type }
   const [viewAsUserType, setViewAsUserType] = useState(null); // admin preview: null => own admin view
   const [viewAsMenuOpen, setViewAsMenuOpen] = useState(false);
-  const [accountMenuDismissed, setAccountMenuDismissed] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const [pwdCurrent, setPwdCurrent] = useState("");
   const [pwdNew, setPwdNew] = useState("");
@@ -692,7 +716,6 @@ function App() {
 
   // Workspace specific states
   const [selectedNav, setSelectedNav] = useState("home"); // 'home', 'shared', 'recent', 'starred', 'trash', section:*
-  const [workspaceViewMode, setWorkspaceViewMode] = useState("grid"); // 'grid' | 'list'
   const [showNewDropdown, setShowNewDropdown] = useState(false);
   const [suggestedFoldersOpen, setSuggestedFoldersOpen] = useState(true);
   const [suggestedFilesOpen, setSuggestedFilesOpen] = useState(true);
@@ -714,10 +737,10 @@ function App() {
   
   // Folders & Modal states
   const [folders, setFolders] = useState([]);
+  const [activeFoldersForPaths, setActiveFoldersForPaths] = useState([]);
   const [activeFolderId, setActiveFolderId] = useState(null);
   const [newFolderName, setNewFolderName] = useState("");
   const [selectedFileForPreview, setSelectedFileForPreview] = useState(null);
-  const [activeMenuDocId, setActiveMenuDocId] = useState(null);
   const [movingDoc, setMovingDoc] = useState(null);
   const [movingFolder, setMovingFolder] = useState(null);
   const [organizeModalSection, setOrganizeModalSection] = useState(null);
@@ -725,6 +748,7 @@ function App() {
   const [renamingDoc, setRenamingDoc] = useState(null);
   const [renameInputVal, setRenameInputVal] = useState("");
   const [activeMenuFolderId, setActiveMenuFolderId] = useState(null);
+  const [activeMenuDocId, setActiveMenuDocId] = useState(null);
   const [renamingFolder, setRenamingFolder] = useState(null);
   const [renameFolderInputVal, setRenameFolderInputVal] = useState("");
   const [sharingFolder, setSharingFolder] = useState(null);
@@ -774,7 +798,7 @@ function App() {
   const scrollToRoadmap = () => goToHomeSection('roadmap');
 
   useEffect(() => {
-    const allowed = new Set(['/', '/login', '/signup', '/workspace', '/account', '/admin/users']);
+    const allowed = new Set(['/', '/login', '/signup', '/workspace', '/workspace/trash', '/account', '/admin/users']);
     if (!allowed.has(location.pathname)) {
       navigate('/', { replace: true });
     }
@@ -930,8 +954,8 @@ function App() {
     setOrganizeModalSection(null);
     setSharingDoc(null);
     setSharingFolder(null);
-    if (selectedNav === 'trash') setSelectedNav('home');
-  }, [currentUser, viewAsUserType, selectedNav]);
+    if (trashNavActive) navigate('/workspace', { replace: true });
+  }, [currentUser, viewAsUserType, trashNavActive, navigate]);
 
   const workspaceInstitutionId = filterInst !== 'all' ? filterInst : (currentUser?.institution || 'inst-1');
 
@@ -1102,20 +1126,26 @@ function App() {
     let cancelled = false;
     (async () => {
       try {
-        const [sections, folderRows] = await Promise.all([
+        const folderListPromise = api.folders.list(workspaceInstitutionId, { trash: trashNavActive });
+        const activeFolderListPromise = trashNavActive
+          ? api.folders.list(workspaceInstitutionId, { trash: false })
+          : Promise.resolve([]);
+        const [sections, folderRows, activeFolderRows] = await Promise.all([
           api.vaultSections.list(workspaceInstitutionId),
-          api.folders.list(workspaceInstitutionId),
+          folderListPromise,
+          activeFolderListPromise,
         ]);
         if (cancelled) return;
         setVaultSections(sections.map(mapSectionFromApi));
         setFolders(folderRows.map(mapFolderFromApi));
+        setActiveFoldersForPaths(trashNavActive ? activeFolderRows.map(mapFolderFromApi) : []);
       } catch {
         if (cancelled) return;
         setFolders(INITIAL_FOLDERS);
       }
     })();
     return () => { cancelled = true; };
-  }, [workspaceInstitutionId, currentUser?.email, viewAsUserType, filterClass]);
+  }, [workspaceInstitutionId, trashNavActive, currentUser?.email, viewAsUserType, filterClass]);
 
   useEffect(() => {
     const activeId = getSelectedVaultSectionId(selectedNav);
@@ -1123,8 +1153,6 @@ function App() {
       setSelectedNav('home');
     }
   }, [vaultSections, selectedNav]);
-
-  const trashNavActive = selectedNav === 'trash';
 
   useEffect(() => {
     let cancelled = false;
@@ -1173,17 +1201,23 @@ function App() {
 
   // Close new dropdown and context menus on click outside
   useEffect(() => {
+    setAccountMenuOpen(false);
+    setViewAsMenuOpen(false);
+  }, [location.pathname]);
+
+  useEffect(() => {
     function handleClickOutside(event) {
       if (newDropdownRef.current && !newDropdownRef.current.contains(event.target)) {
         setShowNewDropdown(false);
       }
-      if (!event.target.closest('.card-menu-wrapper')) {
-        setActiveMenuDocId(null);
-      }
       if (!event.target.closest('.folder-menu-wrapper')) {
         setActiveMenuFolderId(null);
       }
-      if (!event.target.closest('.user-account-submenu-wrap')) {
+      if (!event.target.closest('.file-menu-wrapper')) {
+        setActiveMenuDocId(null);
+      }
+      if (!event.target.closest('.user-account-menu')) {
+        setAccountMenuOpen(false);
         setViewAsMenuOpen(false);
       }
     }
@@ -1243,22 +1277,17 @@ function App() {
 
   // Workspace Filtered Documents
   const workspaceFilteredDocs = documents.filter(doc => {
-    if (!matchesAcademicFilters(doc)) return false;
-
-    // Active folder filter
-    if (activeFolderId !== null) {
-      if (doc.folderId !== activeFolderId) return false;
-    }
-
-    if (!matchesVaultSectionFilter(selectedNav, doc.vaultSectionId)) return false;
-
-    // Sidebar Category Filter
-    if (selectedNav === 'starred') {
-      if (!doc.starred) return false;
-    } else if (selectedNav === 'trash') {
+    if (trashNavActive) {
       if (!doc.isTrash) return false;
     } else {
-      if (doc.isTrash) return false;
+      if (!matchesAcademicFilters(doc)) return false;
+      if (activeFolderId !== null && doc.folderId !== activeFolderId) return false;
+      if (!matchesVaultSectionFilter(selectedNav, doc.vaultSectionId)) return false;
+      if (selectedNav === 'starred') {
+        if (!doc.starred) return false;
+      } else if (doc.isTrash) {
+        return false;
+      }
     }
 
     // Custom User Filters
@@ -1303,12 +1332,20 @@ function App() {
   const activeVaultSectionId = getSelectedVaultSectionId(selectedNav);
 
   const workspaceFolders = folders.filter((folder) =>
-    matchesVaultSectionFilter(selectedNav, folder.vaultSectionId) && !folder.parentFolderId
+    !folder.isTrash
+    && matchesVaultSectionFilter(selectedNav, folder.vaultSectionId)
+    && !folder.parentFolderId
   );
+
+  const foldersForPaths = trashNavActive ? [...folders, ...activeFoldersForPaths] : folders;
+  const trashedFolders = folders.filter((folder) => folder.isTrash);
+  const trashedDocs = workspaceFilteredDocs;
+  const trashIsEmpty = trashedFolders.length === 0 && trashedDocs.length === 0;
 
   const workspaceChildFolders = activeFolderId
     ? folders.filter(
-        (folder) => folder.parentFolderId === activeFolderId
+        (folder) => !folder.isTrash
+          && folder.parentFolderId === activeFolderId
           && matchesVaultSectionFilter(selectedNav, folder.vaultSectionId)
       )
     : [];
@@ -1373,7 +1410,7 @@ function App() {
       role: "students",
       folderId: activeFolderId,
       vaultSectionId: activeVaultSectionId || undefined,
-      previewType: type === 'image' ? 'diagram-preview' : type === 'xlsx' ? 'sheet-preview' : type === 'code' ? 'code-preview' : 'pdf-text'
+      previewType: type === 'image' ? 'image-preview' : type === 'xlsx' ? 'sheet-preview' : type === 'code' ? 'code-preview' : 'pdf-text'
     };
 
     setUploadAccessRules({ roles: ['admin', 'teacher', 'student'], class_grades: [] });
@@ -1543,7 +1580,6 @@ function App() {
     };
     setDocuments([copyDoc, ...documents]);
     showToast(`Created "Copy of ${doc.title}"`, "check-circle");
-    setActiveMenuDocId(null);
   };
 
   const handleAddCustomFilter = (e) => {
@@ -1585,12 +1621,50 @@ function App() {
     showToast('Filters cleared', 'info');
   };
 
-  const handleDeleteFolder = (folderId, folderName, e) => {
+  const handleDeleteFolder = async (folderId, folderName, e) => {
     if (e) e.stopPropagation();
     if (!canWriteWorkspace(currentUser, viewAsUserType)) return;
-    setFolders(folders.filter(f => f.id !== folderId));
-    showToast(`Removed folder "${folderName}"`, "info");
-    setActiveMenuFolderId(null);
+    const refreshAfterTrash = async () => {
+      setFolders((prev) => prev.filter((f) => f.id !== folderId));
+      showToast(`Moved "${folderName}" to trash`, 'info');
+      setActiveMenuFolderId(null);
+      if (!currentUser?.email) return;
+      try {
+        const d1Docs = await api.documents.list(workspaceInstitutionId, { trash: false });
+        setDocuments(d1Docs.map(mapDocumentFromApi));
+      } catch { /* keep optimistic UI */ }
+    };
+    if (!currentUser?.email || String(folderId).startsWith('folder-demo')) {
+      await refreshAfterTrash();
+      return;
+    }
+    try {
+      await api.folders.patch(folderId, { trash: true });
+      await refreshAfterTrash();
+    } catch (err) {
+      if (shouldFallbackFromApi(err)) await refreshAfterTrash();
+      else showToast(err.message || 'Could not move folder to trash', 'info');
+    }
+  };
+
+  const handleRestoreFolderFromTrash = async (folder, e) => {
+    if (e) e.stopPropagation();
+    if (!canWriteWorkspace(currentUser, viewAsUserType)) return;
+    const removeFromTrash = () => {
+      setFolders((prev) => prev.filter((f) => f.id !== folder.id));
+      showToast(`Restored folder "${folder.name}"`, 'check-circle');
+    };
+    if (!currentUser?.email) {
+      removeFromTrash();
+      return;
+    }
+    try {
+      await api.folders.patch(folder.id, { restore: true });
+      removeFromTrash();
+    } catch (err) {
+      if (shouldFallbackFromApi(err)) removeFromTrash();
+      else showToast(err.message || 'Could not restore folder', 'info');
+    }
   };
 
   const handleRenameSubmit = async (e) => {
@@ -1655,7 +1729,6 @@ function App() {
     setMovingFolder(null);
     setMovingDoc(doc);
     setOrganizeModalSection(null);
-    setActiveMenuDocId(null);
   };
 
   const openOrganizeForFolder = (folder) => {
@@ -1895,6 +1968,20 @@ function App() {
     }
   };
 
+  const dismissAccountMenu = () => {
+    setAccountMenuOpen(false);
+    setViewAsMenuOpen(false);
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+  };
+
+  const onAccountMenuAction = (action) => (e) => {
+    e.preventDefault();
+    dismissAccountMenu();
+    action();
+  };
+
   const openAccount = () => {
     if (!requireAuth()) return;
     setAccountNotice("");
@@ -2103,11 +2190,6 @@ function App() {
     } else {
       setViewAsUserType(typeKey);
     }
-    setViewAsMenuOpen(false);
-    setAccountMenuDismissed(true);
-    if (document.activeElement instanceof HTMLElement) {
-      document.activeElement.blur();
-    }
     showToast(`Viewing as ${formatUserTypeLabel(typeKey)}`, 'info');
   };
 
@@ -2161,13 +2243,29 @@ function App() {
   const renderCardThumbnail = (doc) => {
     const subjectCaps = doc.subject.charAt(0).toUpperCase() + doc.subject.slice(1);
     switch (doc.previewType) {
+      case 'image-preview': {
+        const src = doc.hasStorage ? api.documents.downloadUrl(doc.id) : null;
+        return (
+          <div className="thumb-preview image-file-thumb">
+            {src ? (
+              <img
+                src={src}
+                alt=""
+                loading="lazy"
+                draggable={false}
+                onError={(e) => {
+                  e.currentTarget.hidden = true;
+                }}
+              />
+            ) : null}
+          </div>
+        );
+      }
       case 'diagram-preview':
         return (
           <div className="thumb-preview diagram-thumb">
-            <div className="diagram-header"><span>{subjectCaps}</span></div>
             <div className="thumb-doc-caption" title={doc.title}>{doc.title}</div>
             <div className="diagram-body">
-              <div className="cell-circle"><div className="nucleus"></div></div>
               <div className="diagram-labels"><div className="diag-line"></div><div className="diag-line short"></div></div>
             </div>
           </div>
@@ -2300,6 +2398,254 @@ function App() {
   const workspaceCanWrite = canWriteWorkspace(currentUser, viewAsUserType);
   const isViewAsPreview = Boolean(currentUser && isAdminUser(currentUser) && viewAsUserType);
 
+  const folderTableColumnCount = activeFolderId === null ? 3 : 2;
+  const filesTableColumnCount = 5;
+  const folderTableDefaults = useMemo(
+    () => (folderTableColumnCount === 3 ? ['32%', '50%', '18%'] : ['78%', '22%']),
+    [folderTableColumnCount],
+  );
+  const filesTableDefaults = useMemo(
+    () => (filesTableColumnCount === 5 ? ['28%', '18%', '22%', '14%', '18%'] : ['32%', '22%', '26%', '20%']),
+    [filesTableColumnCount],
+  );
+  const folderTableColumns = useResizableColumns(folderTableColumnCount, folderTableDefaults);
+  const filesTableColumns = useResizableColumns(filesTableColumnCount, filesTableDefaults);
+
+  const documentOptionsMenu = (doc) => (
+    <div className="file-menu-wrapper folder-menu-wrapper" onClick={(e) => e.stopPropagation()}>
+      <button
+        type="button"
+        className="folder-more-btn"
+        onClick={(e) => {
+          e.stopPropagation();
+          setActiveMenuDocId(activeMenuDocId === doc.id ? null : doc.id);
+          setActiveMenuFolderId(null);
+        }}
+        title="File options"
+      >
+        <MoreVertical size={16} />
+      </button>
+      {activeMenuDocId === doc.id && (
+        <div className="card-context-menu gdrive-ref-menu context-menu-drop-end">
+          <button
+            type="button"
+            className="context-menu-item"
+            onClick={() => {
+              handleDownloadDocument(doc);
+              setActiveMenuDocId(null);
+            }}
+          >
+            <div className="item-icon-box">
+              <Download size={16} />
+            </div>
+            <span className="item-label">Download</span>
+          </button>
+          {workspaceCanWrite && (
+            <>
+              <button
+                type="button"
+                className="context-menu-item"
+                onClick={() => {
+                  setRenamingDoc(doc);
+                  setRenameInputVal(doc.title);
+                  setActiveMenuDocId(null);
+                }}
+              >
+                <div className="item-icon-box">
+                  <Pencil size={16} />
+                </div>
+                <span className="item-label">Rename</span>
+              </button>
+              <div className="context-menu-divider" />
+              <button
+                type="button"
+                className="context-menu-item"
+                onClick={() => {
+                  setSharingDoc(doc);
+                  setActiveMenuDocId(null);
+                }}
+              >
+                <div className="item-icon-box">
+                  <UserPlus size={16} />
+                </div>
+                <span className="item-label">Share</span>
+                <ChevronRight size={14} className="item-chevron-right" />
+              </button>
+              <button
+                type="button"
+                className="context-menu-item"
+                onClick={() => {
+                  openDocumentAccessRules(doc);
+                  setActiveMenuDocId(null);
+                }}
+              >
+                <div className="item-icon-box">
+                  <ShieldCheck size={16} />
+                </div>
+                <span className="item-label">Access rules</span>
+              </button>
+              <button type="button" className="context-menu-item" onClick={() => { openOrganizeForDoc(doc); setActiveMenuDocId(null); }}>
+                <div className="item-icon-box">
+                  <Folder size={16} />
+                </div>
+                <span className="item-label">Organize</span>
+                <ChevronRight size={14} className="item-chevron-right" />
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            className="context-menu-item"
+            onClick={() => {
+              showToast(`"${doc.title}" · ${formatDocMetaLine(doc)} · ${doc.size}`, 'info');
+              setActiveMenuDocId(null);
+            }}
+          >
+            <div className="item-icon-box">
+              <Info size={16} />
+            </div>
+            <span className="item-label">File information</span>
+            <ChevronRight size={14} className="item-chevron-right" />
+          </button>
+          {workspaceCanWrite && (
+            <>
+              <div className="context-menu-divider" />
+              <button
+                type="button"
+                className="context-menu-item"
+                onClick={(e) => handleMoveDocumentToTrash(doc.id, doc.title, e)}
+              >
+                <div className="item-icon-box">
+                  <Trash2 size={16} />
+                </div>
+                <span className="item-label">Move to trash</span>
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
+  const folderOptionsMenu = (folder) => (
+    <div className="folder-menu-wrapper" onClick={(e) => e.stopPropagation()}>
+      <button
+        type="button"
+        className="folder-more-btn"
+        onClick={(e) => {
+          e.stopPropagation();
+          setActiveMenuFolderId(activeMenuFolderId === folder.id ? null : folder.id);
+          setActiveMenuDocId(null);
+        }}
+        title="Folder options"
+      >
+        <MoreVertical size={16} />
+      </button>
+      {activeMenuFolderId === folder.id && (
+        <div className="card-context-menu gdrive-ref-menu context-menu-drop-end">
+          <button
+            type="button"
+            className="context-menu-item"
+            onClick={() => {
+              showToast(`Downloading folder "${folder.name}.zip"`, 'check-circle');
+              setActiveMenuFolderId(null);
+            }}
+          >
+            <div className="item-icon-box">
+              <Download size={16} />
+            </div>
+            <span className="item-label">Download</span>
+          </button>
+          {workspaceCanWrite && (
+            <>
+              <button
+                type="button"
+                className="context-menu-item"
+                onClick={() => {
+                  setRenamingFolder(folder);
+                  setRenameFolderInputVal(folder.name);
+                  setActiveMenuFolderId(null);
+                }}
+              >
+                <div className="item-icon-box">
+                  <Pencil size={16} />
+                </div>
+                <span className="item-label">Rename</span>
+                <span className="item-shortcut-tag">⌥⌘E</span>
+              </button>
+              <div className="context-menu-divider" />
+              <button
+                type="button"
+                className="context-menu-item"
+                onClick={() => {
+                  setSharingFolder(folder);
+                  setActiveMenuFolderId(null);
+                }}
+              >
+                <div className="item-icon-box">
+                  <UserPlus size={16} />
+                </div>
+                <span className="item-label">Share</span>
+                <ChevronRight size={14} className="item-chevron-right" />
+              </button>
+              <button
+                type="button"
+                className="context-menu-item"
+                onClick={() => {
+                  openFolderAccessRules(folder);
+                  setActiveMenuFolderId(null);
+                }}
+              >
+                <div className="item-icon-box">
+                  <ShieldCheck size={16} />
+                </div>
+                <span className="item-label">Access rules</span>
+              </button>
+              <button type="button" className="context-menu-item" onClick={() => openOrganizeForFolder(folder)}>
+                <div className="item-icon-box">
+                  <Folder size={16} />
+                </div>
+                <span className="item-label">Organize</span>
+                <ChevronRight size={14} className="item-chevron-right" />
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            className="context-menu-item"
+            onClick={() => {
+              const count = documents.filter((d) => d.folderId === folder.id).length;
+              showToast(`Folder "${folder.name}" contains ${count} document${count === 1 ? '' : 's'}`, 'info');
+              setActiveMenuFolderId(null);
+            }}
+          >
+            <div className="item-icon-box">
+              <Info size={16} />
+            </div>
+            <span className="item-label">Folder information</span>
+            <ChevronRight size={14} className="item-chevron-right" />
+          </button>
+          {workspaceCanWrite && (
+            <>
+              <div className="context-menu-divider" />
+              <button
+                type="button"
+                className="context-menu-item"
+                onClick={(e) => handleDeleteFolder(folder.id, folder.name, e)}
+              >
+                <div className="item-icon-box">
+                  <Trash2 size={16} />
+                </div>
+                <span className="item-label">Move to trash</span>
+                <span className="item-shortcut-tag">Delete</span>
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div
       className={`app-root ${isWorkspace ? 'gdrive-theme' : ''}${isViewAsPreview ? ' view-as-active' : ''}`}
@@ -2365,22 +2711,34 @@ function App() {
             {currentUser ? (
               <div className="user-profile-header">
                 <div
-                  className={`user-account-menu${accountMenuDismissed ? ' is-dismissed' : ''}`}
-                  onMouseLeave={() => setAccountMenuDismissed(false)}
+                  className={`user-account-menu${accountMenuOpen ? ' is-open' : ''}`}
+                  onMouseEnter={() => setAccountMenuOpen(true)}
+                  onMouseLeave={() => {
+                    setAccountMenuOpen(false);
+                    setViewAsMenuOpen(false);
+                  }}
                 >
                   <button
                     type="button"
                     className="btn btn-secondary user-account-trigger"
                     aria-haspopup="menu"
+                    aria-expanded={accountMenuOpen}
                     aria-label="Account menu"
-                    onFocus={() => setAccountMenuDismissed(false)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') dismissAccountMenu();
+                      if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setAccountMenuOpen(true);
+                      }
+                    }}
                   >
                     <UserAvatar user={currentUser} size={16} />
                     <span>{userDisplayName(currentUser)}</span>
                     <ChevronDown size={16} className="user-account-chevron" aria-hidden="true" />
                   </button>
+                  {accountMenuOpen ? (
                   <div className="user-account-dropdown" role="menu">
-                    <button type="button" className="dropdown-item" role="menuitem" onClick={openAccount}>
+                    <button type="button" className="dropdown-item" role="menuitem" onClick={onAccountMenuAction(openAccount)}>
                       <User size={16} />
                       <span>Account</span>
                     </button>
@@ -2410,7 +2768,7 @@ function App() {
                                 type="button"
                                 className={`dropdown-item user-view-as-option${isActive ? ' active' : ''}`}
                                 role="menuitem"
-                                onClick={() => handleViewAsSelect(typeKey)}
+                                onClick={onAccountMenuAction(() => handleViewAsSelect(typeKey))}
                               >
                                 {isActive ? <Check size={16} /> : <span className="user-view-as-option-spacer" aria-hidden="true" />}
                                 <span>{formatUserTypeLabel(typeKey)}</span>
@@ -2424,7 +2782,7 @@ function App() {
                       type="button"
                       className="dropdown-item"
                       role="menuitem"
-                      onClick={() => navigate('/account')}
+                      onClick={onAccountMenuAction(() => navigate('/account'))}
                     >
                       <Settings size={16} />
                       <span>Settings</span>
@@ -2434,7 +2792,7 @@ function App() {
                         type="button"
                         className="dropdown-item"
                         role="menuitem"
-                        onClick={() => navigate('/admin/users')}
+                        onClick={onAccountMenuAction(() => navigate('/admin/users'))}
                       >
                         <Users size={16} />
                         <span>User management</span>
@@ -2445,12 +2803,13 @@ function App() {
                       type="button"
                       className="dropdown-item user-account-signout"
                       role="menuitem"
-                      onClick={() => setShowLogoutConfirm(true)}
+                      onClick={onAccountMenuAction(() => setShowLogoutConfirm(true))}
                     >
                       <LogOut size={16} />
                       <span>Sign out</span>
                     </button>
                   </div>
+                  ) : null}
                 </div>
               </div>
             ) : (
@@ -2825,8 +3184,8 @@ function App() {
               {/* Sidebar Navigation Links */}
               <nav className="gdrive-nav-list">
                 <button 
-                  className={`gdrive-nav-item ${selectedNav === 'home' && activeFolderId === null ? 'active' : ''}`}
-                  onClick={() => { setSelectedNav('home'); setActiveFolderId(null); }}
+                  className={`gdrive-nav-item ${!trashNavActive && selectedNav === 'home' && activeFolderId === null ? 'active' : ''}`}
+                  onClick={() => { navigate('/workspace'); setSelectedNav('home'); setActiveFolderId(null); }}
                 >
                   <Home size={18} />
                   <span>Home</span>
@@ -2838,6 +3197,7 @@ function App() {
                       type="button"
                       className={`gdrive-nav-item gdrive-nav-item-section${selectedNav === `section:${section.id}` ? ' active' : ''}`}
                       onClick={() => {
+                        navigate('/workspace');
                         setSelectedNav(`section:${section.id}`);
                         setActiveFolderId(null);
                       }}
@@ -2865,7 +3225,7 @@ function App() {
 
                 <button 
                   className={`gdrive-nav-item ${selectedNav === 'shared' ? 'active' : ''}`}
-                  onClick={() => { setSelectedNav('shared'); setActiveFolderId(null); }}
+                  onClick={() => { navigate('/workspace'); setSelectedNav('shared'); setActiveFolderId(null); }}
                 >
                   <Users size={18} />
                   <span>Shared with me</span>
@@ -2875,7 +3235,7 @@ function App() {
 
                 <button 
                   className={`gdrive-nav-item ${selectedNav === 'recent' ? 'active' : ''}`}
-                  onClick={() => { setSelectedNav('recent'); setActiveFolderId(null); }}
+                  onClick={() => { navigate('/workspace'); setSelectedNav('recent'); setActiveFolderId(null); }}
                 >
                   <Clock size={18} />
                   <span>Recent</span>
@@ -2883,7 +3243,7 @@ function App() {
 
                 <button 
                   className={`gdrive-nav-item ${selectedNav === 'starred' ? 'active' : ''}`}
-                  onClick={() => { setSelectedNav('starred'); setActiveFolderId(null); }}
+                  onClick={() => { navigate('/workspace'); setSelectedNav('starred'); setActiveFolderId(null); }}
                 >
                   <Star size={18} />
                   <span>Starred</span>
@@ -2893,8 +3253,8 @@ function App() {
                   <>
                     <div className="gdrive-nav-divider"></div>
                     <button 
-                      className={`gdrive-nav-item ${selectedNav === 'trash' ? 'active' : ''}`}
-                      onClick={() => { setSelectedNav('trash'); setActiveFolderId(null); }}
+                      className={`gdrive-nav-item ${trashNavActive ? 'active' : ''}`}
+                      onClick={() => { navigate('/workspace/trash'); setActiveFolderId(null); }}
                     >
                       <Trash2 size={18} />
                       <span>Trash</span>
@@ -3040,14 +3400,89 @@ function App() {
                           <span className="crumb-active">{folders.find(f => f.id === activeFolderId)?.name || 'Folder'}</span>
                         </div>
                       </div>
+                    ) : trashNavActive ? (
+                      <h1 className="gdrive-title" data-testid="workspace-context-title">Trash</h1>
                     ) : (
                       <h1 className="gdrive-title" data-testid="workspace-context-title">{getBreadcrumb()}</h1>
                     )}
                   </div>
                 </div>
 
+                {trashNavActive && (
+                  <div className="gdrive-section trash-page-section">
+                    <p className="workspace-readonly-notice trash-retention-notice" role="status">
+                      Items in trash are permanently deleted after {TRASH_RETENTION_DAYS} days.
+                    </p>
+                    {trashIsEmpty ? (
+                      <div className="empty-files-box">
+                        <Trash2 size={48} style={{ opacity: 0.3, marginBottom: '0.75rem' }} />
+                        <p>Trash is empty.</p>
+                      </div>
+                    ) : (
+                      <div className="gdrive-files-table-wrapper">
+                        <table className="gdrive-table gdrive-table-resizable">
+                          <thead>
+                            <tr>
+                              <th>Name</th>
+                              <th>Original location</th>
+                              <th>Days left</th>
+                              <th aria-label="Actions" />
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {trashedFolders.map((folder) => (
+                              <tr key={`trash-folder-${folder.id}`}>
+                                <td className="table-name-cell">
+                                  <span className="table-name-cell-inner">
+                                    <Folder size={16} className="gdrive-folder-list-icon" aria-hidden="true" />
+                                    <span>{folder.name}</span>
+                                  </span>
+                                </td>
+                                <td>{formatFolderPathLabel(foldersForPaths, folder)}</td>
+                                <td>{trashDaysRemaining(folder.deletedAt)}</td>
+                                <td className="table-actions-cell">
+                                  <button
+                                    type="button"
+                                    className="table-action-icon"
+                                    onClick={(e) => handleRestoreFolderFromTrash(folder, e)}
+                                    title="Restore folder"
+                                  >
+                                    <RotateCcw size={16} />
+                                  </button>
+                                </td>
+                              </tr>
+                            ))}
+                            {trashedDocs.map((doc) => (
+                              <tr key={`trash-doc-${doc.id}`} onClick={() => setSelectedFileForPreview(doc)}>
+                                <td className="table-name-cell">
+                                  <span className="table-name-cell-inner">
+                                    {getDocTypeIcon(doc.type)}
+                                    <span>{doc.title}</span>
+                                  </span>
+                                </td>
+                                <td>{formatDocOriginalPath(doc, foldersForPaths)}</td>
+                                <td>{trashDaysRemaining(doc.deletedAt)}</td>
+                                <td className="table-actions-cell" onClick={(e) => e.stopPropagation()}>
+                                  <button
+                                    type="button"
+                                    className="table-action-icon"
+                                    onClick={(e) => handleRestoreDocumentFromTrash(doc.id, doc.title, e)}
+                                    title="Restore file"
+                                  >
+                                    <RotateCcw size={16} />
+                                  </button>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* Section 1: Folders */}
-                {(activeFolderId === null || workspaceChildFolders.length > 0) && (
+                {!trashNavActive && (activeFolderId === null || workspaceChildFolders.length > 0) && (
                   <div className="gdrive-section">
                     {activeFolderId !== null && (
                       <div
@@ -3060,165 +3495,53 @@ function App() {
                     )}
 
                     {(activeFolderId === null || suggestedFoldersOpen) && (
-                      <div className="gdrive-folders-grid">
-                        {foldersForGrid.map(folder => (
-                          <div 
-                            key={folder.id} 
-                            className="gdrive-folder-card"
-                            onClick={() => setActiveFolderId(folder.id)}
-                          >
-                            <div className="folder-icon-circle">
-                              <Folder size={18} />
-                            </div>
-                            <div className="folder-text-meta">
-                              <div className="folder-main-title" title={folder.name}>{folder.name}</div>
-                              {String(folder.path || '').trim() ? (
-                                <div className="folder-sub-path">{folder.path}</div>
+                      <div className="gdrive-files-table-wrapper gdrive-folders-table-wrapper">
+                        <table className="gdrive-table gdrive-folders-table gdrive-table-resizable">
+                          <TableColGroup columnCount={folderTableColumnCount} widths={folderTableColumns.widths} />
+                          <thead>
+                            <tr>
+                              <ResizableTh index={0} resizeHandleProps={folderTableColumns.resizeHandleProps}>
+                                Name
+                              </ResizableTh>
+                              {activeFolderId === null ? (
+                                <ResizableTh index={1} resizeHandleProps={folderTableColumns.resizeHandleProps}>
+                                  Access
+                                </ResizableTh>
                               ) : null}
-                              {activeFolderId === null && (
-                                <div className="folder-access-tags">
-                                  {folderAccessTags(folder).map((tag) => (
-                                    <span key={tag.key} className="folder-access-tag">
-                                      {tag.label}
-                                    </span>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-                            
-                            {/* Folder 3-dots Menu */}
-                            <div className="folder-menu-wrapper" onClick={(e) => e.stopPropagation()}>
-                              <button 
-                                className="folder-more-btn"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setActiveMenuFolderId(activeMenuFolderId === folder.id ? null : folder.id);
-                                }}
-                                title="Folder options"
-                              >
-                                <MoreVertical size={16} />
-                              </button>
-
-                              {activeMenuFolderId === folder.id && (
-                                <div className="card-context-menu gdrive-ref-menu">
-                                  {/* Row 1: Download */}
-                                  <button 
-                                    className="context-menu-item"
-                                    onClick={() => {
-                                      showToast(`Downloading folder "${folder.name}.zip"`, "check-circle");
-                                      setActiveMenuFolderId(null);
-                                    }}
-                                  >
-                                    <div className="item-icon-box">
-                                      <Download size={16} />
-                                    </div>
-                                    <span className="item-label">Download</span>
-                                  </button>
-
-                                  {workspaceCanWrite && (
-                                    <>
-                                      <button 
-                                        className="context-menu-item"
-                                        onClick={() => {
-                                          setRenamingFolder(folder);
-                                          setRenameFolderInputVal(folder.name);
-                                          setActiveMenuFolderId(null);
-                                        }}
-                                      >
-                                        <div className="item-icon-box">
-                                          <Pencil size={16} />
-                                        </div>
-                                        <span className="item-label">Rename</span>
-                                        <span className="item-shortcut-tag">⌥⌘E</span>
-                                      </button>
-
-                                      <div className="context-menu-divider"></div>
-
-                                      <button 
-                                        className="context-menu-item"
-                                        onClick={() => {
-                                          setSharingFolder(folder);
-                                          setActiveMenuFolderId(null);
-                                        }}
-                                      >
-                                        <div className="item-icon-box">
-                                          <UserPlus size={16} />
-                                        </div>
-                                        <span className="item-label">Share</span>
-                                        <ChevronRight size={14} className="item-chevron-right" />
-                                      </button>
-
-                                      <button
-                                        className="context-menu-item"
-                                        onClick={() => {
-                                          openFolderAccessRules(folder);
-                                          setActiveMenuFolderId(null);
-                                        }}
-                                      >
-                                        <div className="item-icon-box">
-                                          <ShieldCheck size={16} />
-                                        </div>
-                                        <span className="item-label">Access rules</span>
-                                      </button>
-
-                                      <button
-                                        className="context-menu-item"
-                                        onClick={() => openOrganizeForFolder(folder)}
-                                      >
-                                        <div className="item-icon-box">
-                                          <Folder size={16} />
-                                        </div>
-                                        <span className="item-label">Organize</span>
-                                        <ChevronRight size={14} className="item-chevron-right" />
-                                      </button>
-                                    </>
-                                  )}
-
-                                  {/* Row 4: Folder information */}
-                                  <button 
-                                    className="context-menu-item"
-                                    onClick={() => {
-                                      const count = documents.filter(d => d.folderId === folder.id).length;
-                                      showToast(`Folder "${folder.name}" contains ${count} document${count === 1 ? '' : 's'}`, "info");
-                                      setActiveMenuFolderId(null);
-                                    }}
-                                  >
-                                    <div className="item-icon-box">
-                                      <Info size={16} />
-                                    </div>
-                                    <span className="item-label">Folder information</span>
-                                    <ChevronRight size={14} className="item-chevron-right" />
-                                  </button>
-
-                                  {workspaceCanWrite && (
-                                    <>
-                                      <div className="context-menu-divider"></div>
-                                      <button 
-                                        className="context-menu-item"
-                                        onClick={(e) => {
-                                          handleDeleteFolder(folder.id, folder.name, e);
-                                        }}
-                                      >
-                                        <div className="item-icon-box">
-                                          <Trash2 size={16} />
-                                        </div>
-                                        <span className="item-label">Move to trash</span>
-                                        <span className="item-shortcut-tag">Delete</span>
-                                      </button>
-                                    </>
-                                  )}
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        ))}
+                              <ResizableTh
+                                index={activeFolderId === null ? 2 : 1}
+                                alignRight
+                                blankHeader
+                                resizeHandleProps={folderTableColumns.resizeHandleProps}
+                              />
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {foldersForGrid.map((folder) => (
+                              <tr key={folder.id} onClick={() => setActiveFolderId(folder.id)}>
+                                <td className="table-name-cell">
+                                  <span className="table-name-cell-inner">
+                                    <Folder size={16} className="gdrive-folder-list-icon" aria-hidden="true" />
+                                    <span>{folder.name}</span>
+                                  </span>
+                                </td>
+                                {activeFolderId === null ? (
+                                  <td className="folder-list-access-cell">{formatFolderAccessSummary(folder)}</td>
+                                ) : null}
+                                <td className="folder-list-actions-cell" onClick={(e) => e.stopPropagation()}>
+                                  {folderOptionsMenu(folder)}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
                       </div>
                     )}
                   </div>
                 )}
 
                 {/* Section 2: Files (inside a folder only) */}
-                {activeFolderId !== null && (
+                {!trashNavActive && activeFolderId !== null && (
                 <div className="gdrive-section">
                   <div className="gdrive-files-section-header">
                     <div 
@@ -3228,291 +3551,56 @@ function App() {
                       {suggestedFilesOpen ? <ChevronDown size={18} /> : <ChevronRight size={18} />}
                       <span>Files</span>
                     </div>
-
-                    {/* View Switcher (List vs Grid) */}
-                    <div className="gdrive-view-toggle-pill">
-                      <button 
-                        className={`toggle-btn ${workspaceViewMode === 'list' ? 'active' : ''}`}
-                        onClick={() => setWorkspaceViewMode('list')}
-                        title="List view"
-                      >
-                        <List size={16} />
-                      </button>
-                      <button 
-                        className={`toggle-btn ${workspaceViewMode === 'grid' ? 'active' : ''}`}
-                        onClick={() => setWorkspaceViewMode('grid')}
-                        title="Grid view"
-                      >
-                        <LayoutGrid size={16} />
-                      </button>
-                    </div>
                   </div>
 
                   {suggestedFilesOpen && (
                     <>
-                      {workspaceViewMode === 'grid' ? (
-                        <div className="gdrive-files-card-grid">
-                          {workspaceFilteredDocs.length === 0 ? (
-                            <div className="empty-files-box">
-                              <FolderOpen size={48} style={{ opacity: 0.3, marginBottom: '0.75rem' }} />
-                              <p>No documents match your search or filter criteria.</p>
-                            </div>
-                          ) : (
-                            workspaceFilteredDocs.map(doc => (
-                              <div 
-                                key={doc.id} 
-                                className="gdrive-file-card"
-                                onClick={() => setSelectedFileForPreview(doc)}
-                              >
-                                {/* Card Header */}
-                                <div className="card-top-bar">
-                                  <div className="card-title-group">
-                                    {getDocTypeIcon(doc.type)}
-                                    <span className="card-file-title" title={doc.title}>{doc.title}</span>
-                                  </div>
-                                  
-                                  {/* 3-dots Menu with Dropdown Options */}
-                                  <div className="card-menu-wrapper" onClick={(e) => e.stopPropagation()}>
-                                    <button 
-                                      className="card-more-btn"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        setActiveMenuDocId(activeMenuDocId === doc.id ? null : doc.id);
-                                      }}
-                                      title="More actions"
-                                    >
-                                      <MoreVertical size={16} />
-                                    </button>
-
-                                    {activeMenuDocId === doc.id && (
-                                      <div className="card-context-menu gdrive-ref-menu">
-                                        {/* Row 1: Open with */}
-                                        <button 
-                                          className="context-menu-item top-open-item"
-                                          onClick={() => {
-                                            setSelectedFileForPreview(doc);
-                                            setActiveMenuDocId(null);
-                                          }}
-                                        >
-                                          <div className="item-icon-box">
-                                            <ExternalLink size={16} />
-                                          </div>
-                                          <span className="item-label">Open with</span>
-                                          <ChevronRight size={14} className="item-chevron-right" />
-                                        </button>
-
-                                        <div className="context-menu-divider"></div>
-
-                                        {workspaceCanWrite && (
-                                          <button 
-                                            className="context-menu-item"
-                                            onClick={() => {
-                                              handleToggleStar(doc.id);
-                                              setActiveMenuDocId(null);
-                                            }}
-                                          >
-                                            <div className="item-icon-box">
-                                              <Star size={16} fill={doc.starred ? "currentColor" : "none"} />
-                                            </div>
-                                            <span className="item-label">{doc.starred ? "Remove from Starred" : "Add to Starred"}</span>
-                                          </button>
-                                        )}
-
-                                        {/* Row 2: Download */}
-                                        <button 
-                                          className="context-menu-item"
-                                          onClick={() => {
-                                            handleDownloadDocument(doc);
-                                            setActiveMenuDocId(null);
-                                          }}
-                                        >
-                                          <div className="item-icon-box">
-                                            <Download size={16} />
-                                          </div>
-                                          <span className="item-label">Download</span>
-                                        </button>
-
-                                        {workspaceCanWrite && (
-                                          <>
-                                            <button 
-                                              className="context-menu-item"
-                                              onClick={() => {
-                                                setRenamingDoc(doc);
-                                                setRenameInputVal(doc.title);
-                                                setActiveMenuDocId(null);
-                                              }}
-                                            >
-                                              <div className="item-icon-box">
-                                                <Pencil size={16} />
-                                              </div>
-                                              <span className="item-label">Rename</span>
-                                              <span className="item-shortcut-tag">⌥⌘E</span>
-                                            </button>
-
-                                            <button 
-                                              className="context-menu-item"
-                                              onClick={() => handleMakeCopy(doc)}
-                                            >
-                                              <div className="item-icon-box">
-                                                <Copy size={16} />
-                                              </div>
-                                              <span className="item-label">Make a copy</span>
-                                              <span className="item-shortcut-tag">⌘C ⌘V</span>
-                                            </button>
-
-                                            <div className="context-menu-divider"></div>
-
-                                            <button 
-                                              className="context-menu-item"
-                                              onClick={() => {
-                                                setSharingDoc(doc);
-                                                setActiveMenuDocId(null);
-                                              }}
-                                            >
-                                              <div className="item-icon-box">
-                                                <UserPlus size={16} />
-                                              </div>
-                                              <span className="item-label">Share</span>
-                                              <ChevronRight size={14} className="item-chevron-right" />
-                                            </button>
-
-                                            <button
-                                              className="context-menu-item"
-                                              onClick={() => {
-                                                openDocumentAccessRules(doc);
-                                                setActiveMenuDocId(null);
-                                              }}
-                                            >
-                                              <div className="item-icon-box">
-                                                <ShieldCheck size={16} />
-                                              </div>
-                                              <span className="item-label">Access rules</span>
-                                            </button>
-
-                                            <button 
-                                              className="context-menu-item"
-                                              onClick={() => openOrganizeForDoc(doc)}
-                                            >
-                                              <div className="item-icon-box">
-                                                <Folder size={16} />
-                                              </div>
-                                              <span className="item-label">Organize</span>
-                                              <ChevronRight size={14} className="item-chevron-right" />
-                                            </button>
-                                          </>
-                                        )}
-
-                                        {/* Row 7: File information */}
-                                        <button 
-                                          className="context-menu-item"
-                                          onClick={() => {
-                                            setSelectedFileForPreview(doc);
-                                            setActiveMenuDocId(null);
-                                          }}
-                                        >
-                                          <div className="item-icon-box">
-                                            <Info size={16} />
-                                          </div>
-                                          <span className="item-label">File information</span>
-                                          <ChevronRight size={14} className="item-chevron-right" />
-                                        </button>
-
-                                        {workspaceCanWrite && trashNavActive && (
-                                          <button
-                                            className="context-menu-item"
-                                            onClick={(e) => {
-                                              handleRestoreDocumentFromTrash(doc.id, doc.title, e);
-                                              setActiveMenuDocId(null);
-                                            }}
-                                          >
-                                            <div className="item-icon-box">
-                                              <RotateCcw size={16} />
-                                            </div>
-                                            <span className="item-label">Restore</span>
-                                          </button>
-                                        )}
-
-                                        {workspaceCanWrite && !trashNavActive && (
-                                          <>
-                                            <div className="context-menu-divider"></div>
-                                            <button 
-                                              className="context-menu-item"
-                                              onClick={(e) => {
-                                                handleMoveDocumentToTrash(doc.id, doc.title, e);
-                                                setActiveMenuDocId(null);
-                                              }}
-                                            >
-                                              <div className="item-icon-box">
-                                                <Trash2 size={16} />
-                                              </div>
-                                              <span className="item-label">Move to trash</span>
-                                              <span className="item-shortcut-tag">Delete</span>
-                                            </button>
-                                          </>
-                                        )}
-                                      </div>
-                                    )}
-                                  </div>
-                                </div>
-
-                                {/* Card Body Preview */}
-                                <div className="card-preview-container">
-                                  {renderCardThumbnail(doc)}
-                                </div>
-
-                                {/* Card Footer with Avatar & Activity */}
-                                <div className="card-footer-bar">
-                                  <div className="user-avatar-badge">{doc.owner.charAt(0).toUpperCase()}</div>
-                                  <span className="activity-text">{doc.activity || `Modified • ${doc.date}`}</span>
-                                </div>
-                              </div>
-                            ))
-                          )}
+                      {workspaceFilteredDocs.length === 0 ? (
+                        <div className="empty-files-box">
+                          <FolderOpen size={48} style={{ opacity: 0.3, marginBottom: '0.75rem' }} />
+                          <p>No documents match your search or filter criteria.</p>
                         </div>
                       ) : (
-                        /* List View */
-                        <div className="gdrive-files-table-wrapper">
-                          <table className="gdrive-table">
+                        <div className="gdrive-files-table-wrapper gdrive-folders-table-wrapper">
+                          <table className="gdrive-table gdrive-table-resizable">
+                            <TableColGroup columnCount={filesTableColumnCount} widths={filesTableColumns.widths} />
                             <thead>
                               <tr>
-                                <th>Name</th>
-                                <th>Owner</th>
-                                <th>Last modified</th>
-                                <th>File size</th>
-                                {workspaceCanWrite && <th style={{ textAlign: 'right' }}>Actions</th>}
+                                <ResizableTh index={0} resizeHandleProps={filesTableColumns.resizeHandleProps}>
+                                  Name
+                                </ResizableTh>
+                                <ResizableTh index={1} resizeHandleProps={filesTableColumns.resizeHandleProps}>
+                                  Access
+                                </ResizableTh>
+                                <ResizableTh index={2} resizeHandleProps={filesTableColumns.resizeHandleProps}>
+                                  Last modified
+                                </ResizableTh>
+                                <ResizableTh index={3} resizeHandleProps={filesTableColumns.resizeHandleProps}>
+                                  File size
+                                </ResizableTh>
+                                <ResizableTh
+                                  index={4}
+                                  alignRight
+                                  blankHeader
+                                  resizeHandleProps={filesTableColumns.resizeHandleProps}
+                                />
                               </tr>
                             </thead>
                             <tbody>
-                              {workspaceFilteredDocs.map(doc => (
+                              {workspaceFilteredDocs.map((doc) => (
                                 <tr key={doc.id} onClick={() => setSelectedFileForPreview(doc)}>
                                   <td className="table-name-cell">
-                                    {getDocTypeIcon(doc.type)}
-                                    <span>{doc.title}</span>
+                                    <span className="table-name-cell-inner">
+                                      {getDocTypeIcon(doc.type)}
+                                      <span>{doc.title}</span>
+                                    </span>
                                   </td>
-                                  <td>{doc.owner}</td>
+                                  <td className="folder-list-access-cell">{formatDocumentAccessSummary(doc)}</td>
                                   <td>{doc.date}</td>
                                   <td>{doc.size}</td>
-                                  {workspaceCanWrite && (
-                                    <td style={{ textAlign: 'right' }}>
-                                      {trashNavActive ? (
-                                        <button
-                                          className="table-action-icon"
-                                          onClick={(e) => handleRestoreDocumentFromTrash(doc.id, doc.title, e)}
-                                          title="Restore"
-                                        >
-                                          <RotateCcw size={16} />
-                                        </button>
-                                      ) : (
-                                        <button 
-                                          className="table-action-icon"
-                                          onClick={(e) => handleMoveDocumentToTrash(doc.id, doc.title, e)}
-                                          title="Move to trash"
-                                        >
-                                          <Trash2 size={16} />
-                                        </button>
-                                      )}
-                                    </td>
-                                  )}
+                                  <td className="table-actions-cell" onClick={(e) => e.stopPropagation()}>
+                                    {documentOptionsMenu(doc)}
+                                  </td>
                                 </tr>
                               ))}
                             </tbody>
@@ -3550,7 +3638,7 @@ function App() {
                   </button>
                 </div>
                 <p className="account-page-subtitle">
-                  School roster (`user_directory`) and registered accounts. New users can sign up after you add them here.
+                  Add new users here.
                 </p>
               </div>
 
@@ -4172,13 +4260,6 @@ function App() {
                 <h3>{selectedFileForPreview.title}</h3>
               </div>
               <div className="modal-header-actions">
-                <button 
-                  className="btn btn-primary btn-sm"
-                  onClick={() => handleDownloadDocument(selectedFileForPreview)}
-                >
-                  <Download size={16} />
-                  <span>Download</span>
-                </button>
                 <button className="modal-close-icon-btn" onClick={() => setSelectedFileForPreview(null)}>
                   <X size={20} />
                 </button>
@@ -4189,8 +4270,15 @@ function App() {
             </div>
             <div className="preview-modal-meta">
               <div className="meta-pill"><span>Size:</span> {selectedFileForPreview.size}</div>
-              <div className="meta-pill"><span>Owner:</span> {selectedFileForPreview.owner}</div>
               <div className="meta-pill"><span>Date:</span> {selectedFileForPreview.date}</div>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm preview-modal-download"
+                onClick={() => handleDownloadDocument(selectedFileForPreview)}
+              >
+                <Download size={16} />
+                <span>Download</span>
+              </button>
             </div>
           </div>
         </div>

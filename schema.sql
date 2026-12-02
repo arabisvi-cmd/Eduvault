@@ -73,10 +73,12 @@ CREATE TABLE IF NOT EXISTS folders (
     parent_folder_id TEXT,
     name TEXT NOT NULL,
     path_label TEXT,
+    deleted_at DATETIME,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX IF NOT EXISTS idx_folders_institution ON folders(institution_id);
+CREATE INDEX IF NOT EXISTS idx_folders_deleted_at ON folders(deleted_at);
 CREATE INDEX IF NOT EXISTS idx_folders_vault_section ON folders(vault_section_id);
 CREATE INDEX IF NOT EXISTS idx_folders_parent ON folders(parent_folder_id);
 CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
