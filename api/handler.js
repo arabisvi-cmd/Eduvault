@@ -166,15 +166,15 @@ function mapFolderRow(row) {
   };
 }
 
-async function folderAclMapForIds(env, folderIds) {
+async function resourceAclMapForIds(env, resourceType, resourceIds) {
   const map = new Map();
-  for (const id of folderIds) map.set(id, { roles: [], class_grades: [] });
-  if (!folderIds.length) return map;
-  const placeholders = folderIds.map(() => '?').join(',');
+  for (const id of resourceIds) map.set(id, { roles: [], class_grades: [] });
+  if (!resourceIds.length) return map;
+  const placeholders = resourceIds.map(() => '?').join(',');
   const { results } = await env.DB.prepare(
     `SELECT resource_id, principal_type, principal_value, permission FROM resource_acl
-     WHERE resource_type = 'folder' AND resource_id IN (${placeholders})`
-  ).bind(...folderIds).all();
+     WHERE resource_type = ? AND resource_id IN (${placeholders})`
+  ).bind(resourceType, ...resourceIds).all();
   for (const row of results || []) {
     if (row.permission !== 'read' && row.permission !== 'admin') continue;
     const entry = map.get(row.resource_id);
@@ -189,6 +189,19 @@ async function folderAclMapForIds(env, folderIds) {
     });
   }
   return map;
+}
+
+async function folderAclMapForIds(env, folderIds) {
+  return resourceAclMapForIds(env, 'folder', folderIds);
+}
+
+async function mapDocumentsWithAccessRules(env, rows) {
+  const ids = (rows || []).map((r) => r.id);
+  const aclMap = await resourceAclMapForIds(env, 'document', ids);
+  return (rows || []).map((row) => ({
+    ...stripDocumentForClient(row),
+    access_rules: aclMap.get(row.id) || { roles: [], class_grades: [] },
+  }));
 }
 
 async function mapFoldersWithAccessRules(env, rows) {
@@ -562,13 +575,13 @@ export async function handleApi(request, env) {
       const rows = results || [];
       const role = normalizeUserType(authzActor.user_type);
       if ((role === 'admin' || role === 'teacher') && !isAdminImpersonating(request, actor)) {
-        return jsonResponse({ data: rows.map(stripDocumentForClient) });
+        return jsonResponse({ data: await mapDocumentsWithAccessRules(env, rows) });
       }
       const visible = [];
       for (const doc of rows) {
-        if (await canReadDocument(env, authzActor, doc)) visible.push(stripDocumentForClient(doc));
+        if (await canReadDocument(env, authzActor, doc)) visible.push(doc);
       }
-      return jsonResponse({ data: visible });
+      return jsonResponse({ data: await mapDocumentsWithAccessRules(env, visible) });
     }
 
     if (path === '/documents' && request.method === 'POST') {

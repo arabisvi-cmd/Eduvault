@@ -1,11 +1,11 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { 
   ShieldCheck, Mail, ArrowRight, Filter, School, Calendar, 
   Users, BookOpen, Clock, Search, UploadCloud, FileText, 
   FileSpreadsheet, FileCheck, CheckCircle, Circle, Info, FolderOpen,
   Lock, ArrowLeft, LogIn, UserPlus, ChevronRight, Plus,
   Trash2, Folder, Image, Download, Home, HardDrive,
-  Star, Cloud, MoreVertical, LayoutGrid, List, ChevronDown,
+  Star, Cloud, MoreVertical, LayoutGrid, ChevronDown,
   Film, FileCode, Archive, X, Check, Sun, Moon,
   Share2, FolderInput, Copy, Pencil, ExternalLink, RotateCcw,
   User, Settings, LogOut, PanelLeft, PanelLeftClose, Eye
@@ -13,6 +13,8 @@ import {
 import { useLocation, useNavigate } from 'react-router-dom';
 import { supabase, isSupabaseConfigured } from './lib/supabase';
 import { api } from './lib/api';
+import { useResizableColumns, TableColGroup, ResizableTh } from './useResizableColumns';
+import { formatDocumentAccessSummary, formatFolderAccessSummary } from './folderAccessSummary';
 
 const INITIAL_FOLDERS = [
   { id: "folder-1", name: "Physics Lecture Slides", path: "Grade 10 · Physics · Term 1" },
@@ -398,25 +400,6 @@ function mapFolderFromApi(row) {
   };
 }
 
-function folderAccessTags(folder) {
-  const rules = folder.accessRules;
-  if (!rules?.roles?.length && !rules?.class_grades?.length) {
-    return [{ key: 'open', label: 'Open' }];
-  }
-  const tags = [];
-  for (const opt of ACL_ROLE_OPTIONS) {
-    if (rules.roles.includes(opt.id)) tags.push({ key: opt.id, label: opt.label });
-  }
-  const grades = [...rules.class_grades].sort(
-    (a, b) => Number(a.replace('class-', '')) - Number(b.replace('class-', ''))
-  );
-  for (const cg of grades) {
-    const opt = ACL_CLASS_OPTIONS.find((o) => o.value === cg);
-    tags.push({ key: cg, label: opt?.label || cg });
-  }
-  return tags;
-}
-
 function mapSectionFromApi(row) {
   return { id: row.id, name: row.name };
 }
@@ -462,6 +445,14 @@ function mapDocumentFromApi(doc) {
     isTrash: Boolean(doc.deleted_at),
     hasStorage: Boolean(doc.storage_key || doc.has_file || doc.file_blob),
     previewType: fileType === 'image' ? 'image-preview' : fileType === 'xlsx' ? 'sheet-preview' : fileType === 'code' ? 'code-preview' : 'pdf-text',
+    accessRules: (() => {
+      const accessRules = doc.access_rules || doc.accessRules;
+      if (!accessRules) return undefined;
+      return {
+        roles: accessRules.roles || [],
+        class_grades: accessRules.class_grades || [],
+      };
+    })(),
   };
 }
 
@@ -692,7 +683,6 @@ function App() {
 
   // Workspace specific states
   const [selectedNav, setSelectedNav] = useState("home"); // 'home', 'shared', 'recent', 'starred', 'trash', section:*
-  const [workspaceViewMode, setWorkspaceViewMode] = useState("grid"); // 'grid' | 'list'
   const [showNewDropdown, setShowNewDropdown] = useState(false);
   const [suggestedFoldersOpen, setSuggestedFoldersOpen] = useState(true);
   const [suggestedFilesOpen, setSuggestedFilesOpen] = useState(true);
@@ -717,7 +707,6 @@ function App() {
   const [activeFolderId, setActiveFolderId] = useState(null);
   const [newFolderName, setNewFolderName] = useState("");
   const [selectedFileForPreview, setSelectedFileForPreview] = useState(null);
-  const [activeMenuDocId, setActiveMenuDocId] = useState(null);
   const [movingDoc, setMovingDoc] = useState(null);
   const [movingFolder, setMovingFolder] = useState(null);
   const [organizeModalSection, setOrganizeModalSection] = useState(null);
@@ -1182,9 +1171,6 @@ function App() {
       if (newDropdownRef.current && !newDropdownRef.current.contains(event.target)) {
         setShowNewDropdown(false);
       }
-      if (!event.target.closest('.card-menu-wrapper')) {
-        setActiveMenuDocId(null);
-      }
       if (!event.target.closest('.folder-menu-wrapper')) {
         setActiveMenuFolderId(null);
       }
@@ -1549,7 +1535,6 @@ function App() {
     };
     setDocuments([copyDoc, ...documents]);
     showToast(`Created "Copy of ${doc.title}"`, "check-circle");
-    setActiveMenuDocId(null);
   };
 
   const handleAddCustomFilter = (e) => {
@@ -1661,7 +1646,6 @@ function App() {
     setMovingFolder(null);
     setMovingDoc(doc);
     setOrganizeModalSection(null);
-    setActiveMenuDocId(null);
   };
 
   const openOrganizeForFolder = (folder) => {
@@ -2330,6 +2314,137 @@ function App() {
   const effectiveUserType = getEffectiveUserType(currentUser, viewAsUserType);
   const workspaceCanWrite = canWriteWorkspace(currentUser, viewAsUserType);
   const isViewAsPreview = Boolean(currentUser && isAdminUser(currentUser) && viewAsUserType);
+
+  const folderTableColumnCount = activeFolderId === null ? 3 : 2;
+  const filesTableColumnCount = workspaceCanWrite ? 5 : 4;
+  const folderTableDefaults = useMemo(
+    () => (folderTableColumnCount === 3 ? ['32%', '50%', '18%'] : ['78%', '22%']),
+    [folderTableColumnCount],
+  );
+  const filesTableDefaults = useMemo(
+    () => (filesTableColumnCount === 5 ? ['28%', '18%', '22%', '14%', '18%'] : ['32%', '22%', '26%', '20%']),
+    [filesTableColumnCount],
+  );
+  const folderTableColumns = useResizableColumns(folderTableColumnCount, folderTableDefaults);
+  const filesTableColumns = useResizableColumns(filesTableColumnCount, filesTableDefaults);
+
+  const folderOptionsMenu = (folder) => (
+    <div className="folder-menu-wrapper" onClick={(e) => e.stopPropagation()}>
+      <button
+        type="button"
+        className="folder-more-btn"
+        onClick={(e) => {
+          e.stopPropagation();
+          setActiveMenuFolderId(activeMenuFolderId === folder.id ? null : folder.id);
+        }}
+        title="Folder options"
+      >
+        <MoreVertical size={16} />
+      </button>
+      {activeMenuFolderId === folder.id && (
+        <div className="card-context-menu gdrive-ref-menu context-menu-drop-end">
+          <button
+            type="button"
+            className="context-menu-item"
+            onClick={() => {
+              showToast(`Downloading folder "${folder.name}.zip"`, 'check-circle');
+              setActiveMenuFolderId(null);
+            }}
+          >
+            <div className="item-icon-box">
+              <Download size={16} />
+            </div>
+            <span className="item-label">Download</span>
+          </button>
+          {workspaceCanWrite && (
+            <>
+              <button
+                type="button"
+                className="context-menu-item"
+                onClick={() => {
+                  setRenamingFolder(folder);
+                  setRenameFolderInputVal(folder.name);
+                  setActiveMenuFolderId(null);
+                }}
+              >
+                <div className="item-icon-box">
+                  <Pencil size={16} />
+                </div>
+                <span className="item-label">Rename</span>
+                <span className="item-shortcut-tag">⌥⌘E</span>
+              </button>
+              <div className="context-menu-divider" />
+              <button
+                type="button"
+                className="context-menu-item"
+                onClick={() => {
+                  setSharingFolder(folder);
+                  setActiveMenuFolderId(null);
+                }}
+              >
+                <div className="item-icon-box">
+                  <UserPlus size={16} />
+                </div>
+                <span className="item-label">Share</span>
+                <ChevronRight size={14} className="item-chevron-right" />
+              </button>
+              <button
+                type="button"
+                className="context-menu-item"
+                onClick={() => {
+                  openFolderAccessRules(folder);
+                  setActiveMenuFolderId(null);
+                }}
+              >
+                <div className="item-icon-box">
+                  <ShieldCheck size={16} />
+                </div>
+                <span className="item-label">Access rules</span>
+              </button>
+              <button type="button" className="context-menu-item" onClick={() => openOrganizeForFolder(folder)}>
+                <div className="item-icon-box">
+                  <Folder size={16} />
+                </div>
+                <span className="item-label">Organize</span>
+                <ChevronRight size={14} className="item-chevron-right" />
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            className="context-menu-item"
+            onClick={() => {
+              const count = documents.filter((d) => d.folderId === folder.id).length;
+              showToast(`Folder "${folder.name}" contains ${count} document${count === 1 ? '' : 's'}`, 'info');
+              setActiveMenuFolderId(null);
+            }}
+          >
+            <div className="item-icon-box">
+              <Info size={16} />
+            </div>
+            <span className="item-label">Folder information</span>
+            <ChevronRight size={14} className="item-chevron-right" />
+          </button>
+          {workspaceCanWrite && (
+            <>
+              <div className="context-menu-divider" />
+              <button
+                type="button"
+                className="context-menu-item"
+                onClick={(e) => handleDeleteFolder(folder.id, folder.name, e)}
+              >
+                <div className="item-icon-box">
+                  <Trash2 size={16} />
+                </div>
+                <span className="item-label">Move to trash</span>
+                <span className="item-shortcut-tag">Delete</span>
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <div
@@ -3104,158 +3219,46 @@ function App() {
                     )}
 
                     {(activeFolderId === null || suggestedFoldersOpen) && (
-                      <div className="gdrive-folders-grid">
-                        {foldersForGrid.map(folder => (
-                          <div 
-                            key={folder.id} 
-                            className="gdrive-folder-card"
-                            onClick={() => setActiveFolderId(folder.id)}
-                          >
-                            <div className="folder-icon-circle">
-                              <Folder size={18} />
-                            </div>
-                            <div className="folder-text-meta">
-                              <div className="folder-main-title" title={folder.name}>{folder.name}</div>
-                              {String(folder.path || '').trim() ? (
-                                <div className="folder-sub-path">{folder.path}</div>
+                      <div className="gdrive-files-table-wrapper gdrive-folders-table-wrapper">
+                        <table className="gdrive-table gdrive-folders-table gdrive-table-resizable">
+                          <TableColGroup columnCount={folderTableColumnCount} widths={folderTableColumns.widths} />
+                          <thead>
+                            <tr>
+                              <ResizableTh index={0} resizeHandleProps={folderTableColumns.resizeHandleProps}>
+                                Name
+                              </ResizableTh>
+                              {activeFolderId === null ? (
+                                <ResizableTh index={1} resizeHandleProps={folderTableColumns.resizeHandleProps}>
+                                  Access
+                                </ResizableTh>
                               ) : null}
-                              {activeFolderId === null && (
-                                <div className="folder-access-tags">
-                                  {folderAccessTags(folder).map((tag) => (
-                                    <span key={tag.key} className="folder-access-tag">
-                                      {tag.label}
-                                    </span>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-                            
-                            {/* Folder 3-dots Menu */}
-                            <div className="folder-menu-wrapper" onClick={(e) => e.stopPropagation()}>
-                              <button 
-                                className="folder-more-btn"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setActiveMenuFolderId(activeMenuFolderId === folder.id ? null : folder.id);
-                                }}
-                                title="Folder options"
-                              >
-                                <MoreVertical size={16} />
-                              </button>
-
-                              {activeMenuFolderId === folder.id && (
-                                <div className="card-context-menu gdrive-ref-menu">
-                                  {/* Row 1: Download */}
-                                  <button 
-                                    className="context-menu-item"
-                                    onClick={() => {
-                                      showToast(`Downloading folder "${folder.name}.zip"`, "check-circle");
-                                      setActiveMenuFolderId(null);
-                                    }}
-                                  >
-                                    <div className="item-icon-box">
-                                      <Download size={16} />
-                                    </div>
-                                    <span className="item-label">Download</span>
-                                  </button>
-
-                                  {workspaceCanWrite && (
-                                    <>
-                                      <button 
-                                        className="context-menu-item"
-                                        onClick={() => {
-                                          setRenamingFolder(folder);
-                                          setRenameFolderInputVal(folder.name);
-                                          setActiveMenuFolderId(null);
-                                        }}
-                                      >
-                                        <div className="item-icon-box">
-                                          <Pencil size={16} />
-                                        </div>
-                                        <span className="item-label">Rename</span>
-                                        <span className="item-shortcut-tag">⌥⌘E</span>
-                                      </button>
-
-                                      <div className="context-menu-divider"></div>
-
-                                      <button 
-                                        className="context-menu-item"
-                                        onClick={() => {
-                                          setSharingFolder(folder);
-                                          setActiveMenuFolderId(null);
-                                        }}
-                                      >
-                                        <div className="item-icon-box">
-                                          <UserPlus size={16} />
-                                        </div>
-                                        <span className="item-label">Share</span>
-                                        <ChevronRight size={14} className="item-chevron-right" />
-                                      </button>
-
-                                      <button
-                                        className="context-menu-item"
-                                        onClick={() => {
-                                          openFolderAccessRules(folder);
-                                          setActiveMenuFolderId(null);
-                                        }}
-                                      >
-                                        <div className="item-icon-box">
-                                          <ShieldCheck size={16} />
-                                        </div>
-                                        <span className="item-label">Access rules</span>
-                                      </button>
-
-                                      <button
-                                        className="context-menu-item"
-                                        onClick={() => openOrganizeForFolder(folder)}
-                                      >
-                                        <div className="item-icon-box">
-                                          <Folder size={16} />
-                                        </div>
-                                        <span className="item-label">Organize</span>
-                                        <ChevronRight size={14} className="item-chevron-right" />
-                                      </button>
-                                    </>
-                                  )}
-
-                                  {/* Row 4: Folder information */}
-                                  <button 
-                                    className="context-menu-item"
-                                    onClick={() => {
-                                      const count = documents.filter(d => d.folderId === folder.id).length;
-                                      showToast(`Folder "${folder.name}" contains ${count} document${count === 1 ? '' : 's'}`, "info");
-                                      setActiveMenuFolderId(null);
-                                    }}
-                                  >
-                                    <div className="item-icon-box">
-                                      <Info size={16} />
-                                    </div>
-                                    <span className="item-label">Folder information</span>
-                                    <ChevronRight size={14} className="item-chevron-right" />
-                                  </button>
-
-                                  {workspaceCanWrite && (
-                                    <>
-                                      <div className="context-menu-divider"></div>
-                                      <button 
-                                        className="context-menu-item"
-                                        onClick={(e) => {
-                                          handleDeleteFolder(folder.id, folder.name, e);
-                                        }}
-                                      >
-                                        <div className="item-icon-box">
-                                          <Trash2 size={16} />
-                                        </div>
-                                        <span className="item-label">Move to trash</span>
-                                        <span className="item-shortcut-tag">Delete</span>
-                                      </button>
-                                    </>
-                                  )}
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        ))}
+                              <ResizableTh
+                                index={activeFolderId === null ? 2 : 1}
+                                alignRight
+                                blankHeader
+                                resizeHandleProps={folderTableColumns.resizeHandleProps}
+                              />
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {foldersForGrid.map((folder) => (
+                              <tr key={folder.id} onClick={() => setActiveFolderId(folder.id)}>
+                                <td className="table-name-cell">
+                                  <span className="table-name-cell-inner">
+                                    <Folder size={16} className="gdrive-folder-list-icon" aria-hidden="true" />
+                                    <span>{folder.name}</span>
+                                  </span>
+                                </td>
+                                {activeFolderId === null ? (
+                                  <td className="folder-list-access-cell">{formatFolderAccessSummary(folder)}</td>
+                                ) : null}
+                                <td className="folder-list-actions-cell" onClick={(e) => e.stopPropagation()}>
+                                  {folderOptionsMenu(folder)}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
                       </div>
                     )}
                   </div>
@@ -3272,274 +3275,60 @@ function App() {
                       {suggestedFilesOpen ? <ChevronDown size={18} /> : <ChevronRight size={18} />}
                       <span>Files</span>
                     </div>
-
-                    {/* View Switcher (List vs Grid) */}
-                    <div className="gdrive-view-toggle-pill">
-                      <button 
-                        className={`toggle-btn ${workspaceViewMode === 'list' ? 'active' : ''}`}
-                        onClick={() => setWorkspaceViewMode('list')}
-                        title="List view"
-                      >
-                        <List size={16} />
-                      </button>
-                      <button 
-                        className={`toggle-btn ${workspaceViewMode === 'grid' ? 'active' : ''}`}
-                        onClick={() => setWorkspaceViewMode('grid')}
-                        title="Grid view"
-                      >
-                        <LayoutGrid size={16} />
-                      </button>
-                    </div>
                   </div>
 
                   {suggestedFilesOpen && (
                     <>
-                      {workspaceViewMode === 'grid' ? (
-                        <div className="gdrive-files-card-grid">
-                          {workspaceFilteredDocs.length === 0 ? (
-                            <div className="empty-files-box">
-                              <FolderOpen size={48} style={{ opacity: 0.3, marginBottom: '0.75rem' }} />
-                              <p>No documents match your search or filter criteria.</p>
-                            </div>
-                          ) : (
-                            workspaceFilteredDocs.map(doc => (
-                              <div 
-                                key={doc.id} 
-                                className="gdrive-file-card"
-                                onClick={() => setSelectedFileForPreview(doc)}
-                              >
-                                {/* Card Header */}
-                                <div className="card-top-bar">
-                                  <div className="card-title-group">
-                                    {getDocTypeIcon(doc.type)}
-                                    <span className="card-file-title" title={doc.title}>{doc.title}</span>
-                                  </div>
-                                  
-                                  {/* 3-dots Menu with Dropdown Options */}
-                                  <div className="card-menu-wrapper" onClick={(e) => e.stopPropagation()}>
-                                    <button 
-                                      className="card-more-btn"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        setActiveMenuDocId(activeMenuDocId === doc.id ? null : doc.id);
-                                      }}
-                                      title="More actions"
-                                    >
-                                      <MoreVertical size={16} />
-                                    </button>
-
-                                    {activeMenuDocId === doc.id && (
-                                      <div className="card-context-menu gdrive-ref-menu">
-                                        {/* Row 1: Open with */}
-                                        <button 
-                                          className="context-menu-item top-open-item"
-                                          onClick={() => {
-                                            setSelectedFileForPreview(doc);
-                                            setActiveMenuDocId(null);
-                                          }}
-                                        >
-                                          <div className="item-icon-box">
-                                            <ExternalLink size={16} />
-                                          </div>
-                                          <span className="item-label">Open with</span>
-                                          <ChevronRight size={14} className="item-chevron-right" />
-                                        </button>
-
-                                        <div className="context-menu-divider"></div>
-
-                                        {workspaceCanWrite && (
-                                          <button 
-                                            className="context-menu-item"
-                                            onClick={() => {
-                                              handleToggleStar(doc.id);
-                                              setActiveMenuDocId(null);
-                                            }}
-                                          >
-                                            <div className="item-icon-box">
-                                              <Star size={16} fill={doc.starred ? "currentColor" : "none"} />
-                                            </div>
-                                            <span className="item-label">{doc.starred ? "Remove from Starred" : "Add to Starred"}</span>
-                                          </button>
-                                        )}
-
-                                        {/* Row 2: Download */}
-                                        <button 
-                                          className="context-menu-item"
-                                          onClick={() => {
-                                            handleDownloadDocument(doc);
-                                            setActiveMenuDocId(null);
-                                          }}
-                                        >
-                                          <div className="item-icon-box">
-                                            <Download size={16} />
-                                          </div>
-                                          <span className="item-label">Download</span>
-                                        </button>
-
-                                        {workspaceCanWrite && (
-                                          <>
-                                            <button 
-                                              className="context-menu-item"
-                                              onClick={() => {
-                                                setRenamingDoc(doc);
-                                                setRenameInputVal(doc.title);
-                                                setActiveMenuDocId(null);
-                                              }}
-                                            >
-                                              <div className="item-icon-box">
-                                                <Pencil size={16} />
-                                              </div>
-                                              <span className="item-label">Rename</span>
-                                              <span className="item-shortcut-tag">⌥⌘E</span>
-                                            </button>
-
-                                            <button 
-                                              className="context-menu-item"
-                                              onClick={() => handleMakeCopy(doc)}
-                                            >
-                                              <div className="item-icon-box">
-                                                <Copy size={16} />
-                                              </div>
-                                              <span className="item-label">Make a copy</span>
-                                              <span className="item-shortcut-tag">⌘C ⌘V</span>
-                                            </button>
-
-                                            <div className="context-menu-divider"></div>
-
-                                            <button 
-                                              className="context-menu-item"
-                                              onClick={() => {
-                                                setSharingDoc(doc);
-                                                setActiveMenuDocId(null);
-                                              }}
-                                            >
-                                              <div className="item-icon-box">
-                                                <UserPlus size={16} />
-                                              </div>
-                                              <span className="item-label">Share</span>
-                                              <ChevronRight size={14} className="item-chevron-right" />
-                                            </button>
-
-                                            <button
-                                              className="context-menu-item"
-                                              onClick={() => {
-                                                openDocumentAccessRules(doc);
-                                                setActiveMenuDocId(null);
-                                              }}
-                                            >
-                                              <div className="item-icon-box">
-                                                <ShieldCheck size={16} />
-                                              </div>
-                                              <span className="item-label">Access rules</span>
-                                            </button>
-
-                                            <button 
-                                              className="context-menu-item"
-                                              onClick={() => openOrganizeForDoc(doc)}
-                                            >
-                                              <div className="item-icon-box">
-                                                <Folder size={16} />
-                                              </div>
-                                              <span className="item-label">Organize</span>
-                                              <ChevronRight size={14} className="item-chevron-right" />
-                                            </button>
-                                          </>
-                                        )}
-
-                                        {/* Row 7: File information */}
-                                        <button 
-                                          className="context-menu-item"
-                                          onClick={() => {
-                                            setSelectedFileForPreview(doc);
-                                            setActiveMenuDocId(null);
-                                          }}
-                                        >
-                                          <div className="item-icon-box">
-                                            <Info size={16} />
-                                          </div>
-                                          <span className="item-label">File information</span>
-                                          <ChevronRight size={14} className="item-chevron-right" />
-                                        </button>
-
-                                        {workspaceCanWrite && trashNavActive && (
-                                          <button
-                                            className="context-menu-item"
-                                            onClick={(e) => {
-                                              handleRestoreDocumentFromTrash(doc.id, doc.title, e);
-                                              setActiveMenuDocId(null);
-                                            }}
-                                          >
-                                            <div className="item-icon-box">
-                                              <RotateCcw size={16} />
-                                            </div>
-                                            <span className="item-label">Restore</span>
-                                          </button>
-                                        )}
-
-                                        {workspaceCanWrite && !trashNavActive && (
-                                          <>
-                                            <div className="context-menu-divider"></div>
-                                            <button 
-                                              className="context-menu-item"
-                                              onClick={(e) => {
-                                                handleMoveDocumentToTrash(doc.id, doc.title, e);
-                                                setActiveMenuDocId(null);
-                                              }}
-                                            >
-                                              <div className="item-icon-box">
-                                                <Trash2 size={16} />
-                                              </div>
-                                              <span className="item-label">Move to trash</span>
-                                              <span className="item-shortcut-tag">Delete</span>
-                                            </button>
-                                          </>
-                                        )}
-                                      </div>
-                                    )}
-                                  </div>
-                                </div>
-
-                                {/* Card Body Preview */}
-                                <div className="card-preview-container">
-                                  {renderCardThumbnail(doc)}
-                                </div>
-
-                                {/* Card Footer with Avatar & Activity */}
-                                <div className="card-footer-bar">
-                                  <div className="user-avatar-badge">{doc.owner.charAt(0).toUpperCase()}</div>
-                                  <span className="activity-text">{doc.activity || `Modified • ${doc.date}`}</span>
-                                </div>
-                              </div>
-                            ))
-                          )}
+                      {workspaceFilteredDocs.length === 0 ? (
+                        <div className="empty-files-box">
+                          <FolderOpen size={48} style={{ opacity: 0.3, marginBottom: '0.75rem' }} />
+                          <p>No documents match your search or filter criteria.</p>
                         </div>
                       ) : (
-                        /* List View */
                         <div className="gdrive-files-table-wrapper">
-                          <table className="gdrive-table">
+                          <table className="gdrive-table gdrive-table-resizable">
+                            <TableColGroup columnCount={filesTableColumnCount} widths={filesTableColumns.widths} />
                             <thead>
                               <tr>
-                                <th>Name</th>
-                                <th>Owner</th>
-                                <th>Last modified</th>
-                                <th>File size</th>
-                                {workspaceCanWrite && <th style={{ textAlign: 'right' }}>Actions</th>}
+                                <ResizableTh index={0} resizeHandleProps={filesTableColumns.resizeHandleProps}>
+                                  Name
+                                </ResizableTh>
+                                <ResizableTh index={1} resizeHandleProps={filesTableColumns.resizeHandleProps}>
+                                  Access
+                                </ResizableTh>
+                                <ResizableTh index={2} resizeHandleProps={filesTableColumns.resizeHandleProps}>
+                                  Last modified
+                                </ResizableTh>
+                                <ResizableTh index={3} resizeHandleProps={filesTableColumns.resizeHandleProps}>
+                                  File size
+                                </ResizableTh>
+                                {workspaceCanWrite ? (
+                                  <ResizableTh
+                                    index={4}
+                                    alignRight
+                                    blankHeader
+                                    resizeHandleProps={filesTableColumns.resizeHandleProps}
+                                  />
+                                ) : null}
                               </tr>
                             </thead>
                             <tbody>
-                              {workspaceFilteredDocs.map(doc => (
+                              {workspaceFilteredDocs.map((doc) => (
                                 <tr key={doc.id} onClick={() => setSelectedFileForPreview(doc)}>
                                   <td className="table-name-cell">
-                                    {getDocTypeIcon(doc.type)}
-                                    <span>{doc.title}</span>
+                                    <span className="table-name-cell-inner">
+                                      {getDocTypeIcon(doc.type)}
+                                      <span>{doc.title}</span>
+                                    </span>
                                   </td>
-                                  <td>{doc.owner}</td>
+                                  <td className="folder-list-access-cell">{formatDocumentAccessSummary(doc)}</td>
                                   <td>{doc.date}</td>
                                   <td>{doc.size}</td>
                                   {workspaceCanWrite && (
-                                    <td style={{ textAlign: 'right' }}>
+                                    <td className="table-actions-cell">
                                       {trashNavActive ? (
                                         <button
+                                          type="button"
                                           className="table-action-icon"
                                           onClick={(e) => handleRestoreDocumentFromTrash(doc.id, doc.title, e)}
                                           title="Restore"
@@ -3547,7 +3336,8 @@ function App() {
                                           <RotateCcw size={16} />
                                         </button>
                                       ) : (
-                                        <button 
+                                        <button
+                                          type="button"
                                           className="table-action-icon"
                                           onClick={(e) => handleMoveDocumentToTrash(doc.id, doc.title, e)}
                                           title="Move to trash"

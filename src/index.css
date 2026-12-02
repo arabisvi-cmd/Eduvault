@@ -2296,6 +2296,7 @@ html[data-theme="light"] .user-account-signout:hover {
     flex: 1;
     border: 1px solid var(--border-color);
     box-shadow: var(--card-shadow);
+    overflow-x: hidden;
     overflow-y: auto;
     color: var(--text-primary);
 }
@@ -2306,6 +2307,26 @@ html[data-theme="light"] .user-account-signout:hover {
     align-items: center;
     gap: 0.75rem;
     margin-bottom: 1.5rem;
+}
+
+.gdrive-canvas-header .canvas-title-wrapper {
+    flex: 1;
+    min-width: 0;
+}
+
+.gdrive-folder-list-icon {
+    flex-shrink: 0;
+    color: #60a5fa;
+}
+
+.folder-list-access-cell {
+    color: var(--text-secondary);
+    font-size: 0.85rem;
+}
+
+.folder-list-actions-cell {
+    text-align: right;
+    white-space: nowrap;
 }
 
 .workspace-back-btn {
@@ -2446,10 +2467,24 @@ html[data-theme="light"] .user-account-signout:hover {
 }
 
 .folder-access-tags {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.25rem;
     margin-top: 0.35rem;
+}
+
+.folder-access-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.25rem;
+}
+
+.folder-access-grid-span {
+    grid-column: 1 / -1;
+}
+
+.folder-access-grid-empty {
+    visibility: hidden;
+    min-height: 0;
+    padding: 0;
+    border: none;
 }
 
 .folder-access-tag {
@@ -2461,6 +2496,13 @@ html[data-theme="light"] .user-account-signout:hover {
     border: 1px solid var(--border-color);
     color: var(--text-secondary);
     line-height: 1.25;
+}
+
+.folder-access-grid .folder-access-tag:empty {
+    visibility: hidden;
+    border: none;
+    padding: 0;
+    min-height: 0;
 }
 
 .folder-text-meta {
@@ -2514,31 +2556,6 @@ html[data-theme="light"] .user-account-signout:hover {
     justify-content: space-between;
     align-items: center;
     margin-bottom: 0.85rem;
-}
-
-.gdrive-view-toggle-pill {
-    display: flex;
-    border: 1px solid var(--border-color);
-    border-radius: 20px;
-    background: var(--surface-control);
-    overflow: hidden;
-}
-
-.gdrive-view-toggle-pill .toggle-btn {
-    background: transparent;
-    border: none;
-    padding: 0.35rem 0.65rem;
-    color: var(--text-secondary);
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    transition: background 0.15s, color 0.15s;
-}
-
-.gdrive-view-toggle-pill .toggle-btn.active {
-    background: var(--chip-bg);
-    color: var(--accent-link);
 }
 
 /* Card Grid */
@@ -2653,6 +2670,12 @@ html[data-theme="light"] .user-account-signout:hover {
     display: flex;
     flex-direction: column;
     animation: contextMenuFade 0.15s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.context-menu-drop-end {
+    left: auto;
+    right: 0;
+    top: calc(100% + 2px);
 }
 
 .context-menu-item {
@@ -2992,11 +3015,117 @@ html[data-theme="light"] .user-account-signout:hover {
 .gdrive-files-table-wrapper {
     overflow-x: auto;
     margin-bottom: 1.5rem;
+    max-width: 100%;
+}
+
+.gdrive-folders-table-wrapper {
+    overflow: visible;
+    overflow-x: visible;
 }
 .gdrive-table {
     width: 100%;
     border-collapse: collapse;
     text-align: left;
+}
+
+.gdrive-table-resizable {
+    table-layout: fixed;
+    width: 100%;
+}
+
+.gdrive-table th,
+.gdrive-table td {
+    box-sizing: border-box;
+    vertical-align: middle;
+}
+
+.gdrive-table th.gdrive-th-resizable {
+    position: relative;
+    overflow: hidden;
+}
+
+.gdrive-table th.gdrive-th-align-right .gdrive-th-label {
+    text-align: right;
+}
+
+.gdrive-th-label {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding-right: 0.5rem;
+}
+
+.gdrive-th-label:empty {
+    display: none;
+}
+
+.gdrive-th-blank .gdrive-th-label {
+    display: none;
+}
+
+.col-resize-handle {
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    width: 10px;
+    cursor: col-resize;
+    touch-action: none;
+    z-index: 2;
+}
+
+.col-resize-handle:hover,
+.col-resize-handle-active {
+    background: rgba(59, 130, 246, 0.25);
+}
+
+body.gdrive-col-resizing {
+    cursor: col-resize !important;
+    user-select: none;
+}
+
+body.gdrive-col-resizing * {
+    cursor: col-resize !important;
+}
+
+.gdrive-table-resizable td:not(.folder-list-actions-cell):not(.table-actions-cell) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.gdrive-table-resizable td.table-name-cell {
+    white-space: normal;
+}
+
+.table-name-cell-inner {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-width: 0;
+}
+
+.table-name-cell-inner > span:last-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+    flex: 1;
+}
+
+.gdrive-table-resizable td.folder-list-actions-cell,
+.gdrive-table-resizable td.table-actions-cell {
+    overflow: visible;
+}
+
+.gdrive-table-resizable tbody tr:has(.card-context-menu) {
+    position: relative;
+    z-index: 40;
+}
+
+.gdrive-table-resizable tbody tr:has(.card-context-menu) td {
+    overflow: visible;
 }
 .gdrive-table th {
     padding: 0.75rem 1rem;
@@ -3021,10 +3150,12 @@ html[data-theme="light"] .user-account-signout:hover {
     background: rgba(59, 130, 246, 0.08);
 }
 .table-name-cell {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
     font-weight: 500;
+}
+
+.gdrive-table-resizable .table-actions-cell,
+.gdrive-table-resizable .folder-list-actions-cell {
+    text-align: right;
 }
 .table-action-icon {
     background: transparent;
@@ -3858,11 +3989,11 @@ html[data-theme="light"] .user-account-signout:hover {
         overflow-x: auto;
         -webkit-overflow-scrolling: touch;
     }
-    .gdrive-table th:nth-child(3),
-    .gdrive-table td:nth-child(3),
-    .gdrive-table th:nth-child(4),
-    .gdrive-table td:nth-child(4) {
-        display: none; /* Hide date and size on small screens in table mode */
+    .gdrive-files-table-wrapper:not(.gdrive-folders-table-wrapper) .gdrive-table th:nth-child(3),
+    .gdrive-files-table-wrapper:not(.gdrive-folders-table-wrapper) .gdrive-table td:nth-child(3),
+    .gdrive-files-table-wrapper:not(.gdrive-folders-table-wrapper) .gdrive-table th:nth-child(4),
+    .gdrive-files-table-wrapper:not(.gdrive-folders-table-wrapper) .gdrive-table td:nth-child(4) {
+        display: none; /* Hide date and size on small screens in file list only */
     }
 
     /* Modals */

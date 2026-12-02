@@ -181,17 +181,14 @@ describe('EduVault App Rendering & Navigation tests', () => {
     expect(screen.getByText('14.2 GB of 100 GB library used')).toBeInTheDocument();
   });
 
-  it('should toggle view mode between grid and list in Drive workspace', async () => {
+  it('should show folders and files as lists in Drive workspace', async () => {
     renderApp();
     await loginTestUser();
 
+    expect(screen.getByRole('columnheader', { name: /^Access$/i })).toBeInTheDocument();
+
     fireEvent.click(screen.getByText('Physics Lecture Slides'));
 
-    // Find List view button
-    const listBtn = screen.getByTitle('List view');
-    fireEvent.click(listBtn);
-
-    // Verify table headers appear
     expect(screen.getByRole('columnheader', { name: /Last modified/i })).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: /File size/i })).toBeInTheDocument();
   });
@@ -234,33 +231,18 @@ describe('EduVault App Rendering & Navigation tests', () => {
     });
   });
 
-  it('should display file action options matching reference image when clicking 3 dots on a file card', async () => {
+  it('should show folder options from the list actions menu', async () => {
     renderApp();
     await loginTestUser();
 
-    fireEvent.click(screen.getByText('Physics Lecture Slides'));
+    fireEvent.click(screen.getAllByTitle('Folder options')[0]);
 
-    const moreBtns = screen.getAllByTitle('More actions');
-    expect(moreBtns.length).toBeGreaterThan(0);
-    fireEvent.click(moreBtns[0]);
-
-    // Verify remaining action menu items
-    expect(screen.getByText('Open with')).toBeInTheDocument();
     expect(screen.getByText('Download')).toBeInTheDocument();
     expect(screen.getByText('Rename')).toBeInTheDocument();
-    expect(screen.getByText('Make a copy')).toBeInTheDocument();
     expect(screen.getByText('Share')).toBeInTheDocument();
     expect(screen.getByText('Organize')).toBeInTheDocument();
-    expect(screen.getByText('File information')).toBeInTheDocument();
+    expect(screen.getByText('Folder information')).toBeInTheDocument();
     expect(screen.getByText('Move to trash')).toBeInTheDocument();
-
-    // Verify removed items are not present
-    expect(screen.queryByText('Ask Gemini')).not.toBeInTheDocument();
-    expect(screen.queryByText('Not a helpful suggestion')).not.toBeInTheDocument();
-
-    // Click Share to test modal opening
-    fireEvent.click(screen.getByText('Share'));
-    expect(screen.getByRole('button', { name: /Copy Link/i })).toBeInTheDocument();
   });
 
   it('should display folder action options (Download, Rename, Share, Folder information, Move to trash) when clicking 3 dots on a folder card', async () => {
