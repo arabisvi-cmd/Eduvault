@@ -163,6 +163,7 @@ function mapFolderRow(row) {
     parent_folder_id: row.parent_folder_id || null,
     name: row.name,
     path_label: row.path_label || '',
+    deleted_at: row.deleted_at || null,
   };
 }
 
@@ -248,6 +249,22 @@ function actorInstitution(actor, requestedId) {
   return inst;
 }
 
+export const TRASH_RETENTION_DAYS = 30;
+
+export function trashPurgeCutoffIso(nowMs = Date.now(), retentionDays = TRASH_RETENTION_DAYS) {
+  return new Date(nowMs - retentionDays * 86400000).toISOString();
+}
+
+async function purgeExpiredTrash(env, institutionId) {
+  const cutoff = trashPurgeCutoffIso();
+  await env.DB.prepare(
+    'DELETE FROM documents WHERE institution = ? AND deleted_at IS NOT NULL AND deleted_at < ?'
+  ).bind(institutionId, cutoff).run();
+  await env.DB.prepare(
+    'DELETE FROM folders WHERE institution_id = ? AND deleted_at IS NOT NULL AND deleted_at < ?'
+  ).bind(institutionId, cutoff).run();
+}
+
 function documentsListFilter(actor, trashView) {
   const deletedClause = trashView ? 'deleted_at IS NOT NULL' : 'deleted_at IS NULL';
   const inst = (actor.institution || '').trim();
@@ -256,6 +273,38 @@ function documentsListFilter(actor, trashView) {
     sql: `institution = ? AND ${deletedClause}`,
     binds: [inst],
   };
+}
+
+async function collectActiveFolderDescendantIds(env, rootId, institutionId) {
+  const ids = new Set([rootId]);
+  let frontier = [rootId];
+  while (frontier.length) {
+    const placeholders = frontier.map(() => '?').join(',');
+    const { results } = await env.DB.prepare(
+      `SELECT id FROM folders WHERE institution_id = ? AND parent_folder_id IN (${placeholders}) AND deleted_at IS NULL`
+    ).bind(institutionId, ...frontier).all();
+    const next = [];
+    for (const row of results || []) {
+      if (!ids.has(row.id)) {
+        ids.add(row.id);
+        next.push(row.id);
+      }
+    }
+    frontier = next;
+  }
+  return [...ids];
+}
+
+async function softTrashFolderTree(env, folderId, institutionId, deletedAt) {
+  const treeIds = await collectActiveFolderDescendantIds(env, folderId, institutionId);
+  if (!treeIds.length) return;
+  const placeholders = treeIds.map(() => '?').join(',');
+  await env.DB.prepare(
+    `UPDATE folders SET deleted_at = ? WHERE id IN (${placeholders})`
+  ).bind(deletedAt, ...treeIds).run();
+  await env.DB.prepare(
+    `UPDATE documents SET deleted_at = ? WHERE folder_id IN (${placeholders}) AND deleted_at IS NULL`
+  ).bind(deletedAt, ...treeIds).run();
 }
 
 function actorMatchesPrincipal(actor, principalType, principalValue) {
@@ -567,6 +616,7 @@ export async function handleApi(request, env) {
       const institutionId = url.searchParams.get('institution_id') || '';
       const inst = actorInstitution(actor, institutionId);
       if (!inst) return jsonResponse({ error: 'Invalid institution' }, 403);
+      await purgeExpiredTrash(env, inst);
       const trashView = url.searchParams.get('trash') === '1';
       const filter = documentsListFilter(actor, trashView);
       const { results } = await env.DB.prepare(
@@ -876,7 +926,16 @@ export async function handleApi(request, env) {
       const title = body.title !== undefined ? String(body.title).trim() : existing.title;
       let deletedAt = existing.deleted_at;
       if (body.trash === true) deletedAt = new Date().toISOString();
-      if (body.restore === true) deletedAt = null;
+      if (body.restore === true) {
+        if (existing.folder_id) {
+          const parentFolder = await env.DB.prepare('SELECT deleted_at FROM folders WHERE id = ?')
+            .bind(existing.folder_id).first();
+          if (parentFolder?.deleted_at) {
+            return jsonResponse({ error: 'Restore the folder first, then restore this file.' }, 400);
+          }
+        }
+        deletedAt = null;
+      }
 
       if (body.folder_id !== undefined || body.folderId !== undefined) {
         const fid = folderId;
@@ -973,8 +1032,11 @@ export async function handleApi(request, env) {
       const institutionId = url.searchParams.get('institution_id') || '';
       const inst = actorInstitution(actor, institutionId);
       if (!inst) return jsonResponse({ error: 'Invalid institution' }, 403);
+      await purgeExpiredTrash(env, inst);
+      const trashView = url.searchParams.get('trash') === '1';
+      const deletedClause = trashView ? 'deleted_at IS NOT NULL' : 'deleted_at IS NULL';
       const { results } = await env.DB.prepare(
-        'SELECT * FROM folders WHERE institution_id = ? ORDER BY created_at DESC'
+        `SELECT * FROM folders WHERE institution_id = ? AND ${deletedClause} ORDER BY deleted_at DESC, created_at DESC`
       ).bind(inst).all();
       const rows = results || [];
       const role = normalizeUserType(authzActor.user_type);
@@ -1097,19 +1159,33 @@ export async function handleApi(request, env) {
       }
 
       const name = body.name !== undefined ? String(body.name).trim() : existing.name;
+      let deletedAt = existing.deleted_at;
 
-      await env.DB.prepare(
-        `UPDATE folders SET parent_folder_id = ?, vault_section_id = ?, name = ?
-         WHERE id = ?`
-      ).bind(parentFolderId, vaultSectionId, name || existing.name, folderPatchId).run();
+      if (body.trash === true) {
+        deletedAt = new Date().toISOString();
+        await softTrashFolderTree(env, folderPatchId, existing.institution_id, deletedAt);
+      } else if (body.restore === true) {
+        deletedAt = null;
+        await env.DB.prepare('UPDATE folders SET deleted_at = NULL WHERE id = ?').bind(folderPatchId).run();
+        await env.DB.prepare(
+          'UPDATE documents SET deleted_at = NULL WHERE folder_id = ? AND deleted_at IS NOT NULL'
+        ).bind(folderPatchId).run();
+      } else {
+        await env.DB.prepare(
+          `UPDATE folders SET parent_folder_id = ?, vault_section_id = ?, name = ?, deleted_at = ?
+           WHERE id = ?`
+        ).bind(parentFolderId, vaultSectionId, name || existing.name, deletedAt, folderPatchId).run();
+      }
 
+      const latest = await env.DB.prepare('SELECT * FROM folders WHERE id = ?').bind(folderPatchId).first();
       return jsonResponse({
         success: true,
-        data: mapFolderRow({
+        data: mapFolderRow(latest || {
           ...existing,
           parent_folder_id: parentFolderId,
           vault_section_id: vaultSectionId,
           name: name || existing.name,
+          deleted_at: deletedAt,
         }),
       });
     }

@@ -327,9 +327,13 @@ export const api = {
   },
 
   folders: {
-    async list(institutionId) {
+    async list(institutionId, { trash = false } = {}) {
+      const params = new URLSearchParams();
+      if (institutionId) params.set('institution_id', institutionId);
+      if (trash) params.set('trash', '1');
+      const qs = params.toString() ? `?${params.toString()}` : '';
       const res = await safeFetch(
-        `${API_BASE}/folders?institution_id=${encodeURIComponent(institutionId)}`,
+        `${API_BASE}/folders${qs}`,
         { headers: authHeaders() }
       );
       const data = await parseApiJson(res);

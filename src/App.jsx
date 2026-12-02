@@ -383,6 +383,35 @@ function isFolderDescendantOf(folders, ancestorId, folderId) {
   return false;
 }
 
+const TRASH_RETENTION_DAYS = 30;
+
+function formatFolderPathLabel(folders, folder) {
+  const parts = [];
+  let current = folder;
+  const seen = new Set();
+  while (current) {
+    parts.unshift(current.name);
+    if (!current.parentFolderId || seen.has(current.parentFolderId)) break;
+    seen.add(current.parentFolderId);
+    current = folders.find((f) => f.id === current.parentFolderId);
+  }
+  return parts.join(' / ') || folder.path || 'My workspace';
+}
+
+function formatDocOriginalPath(doc, folders) {
+  if (!doc.folderId) return doc.path || 'My workspace';
+  const folder = folders.find((f) => f.id === doc.folderId);
+  return folder ? formatFolderPathLabel(folders, folder) : 'My workspace';
+}
+
+function trashDaysRemaining(deletedAt) {
+  if (!deletedAt) return TRASH_RETENTION_DAYS;
+  const deletedMs = new Date(deletedAt).getTime();
+  if (!Number.isFinite(deletedMs)) return TRASH_RETENTION_DAYS;
+  const elapsedDays = Math.floor((Date.now() - deletedMs) / 86400000);
+  return Math.max(0, TRASH_RETENTION_DAYS - elapsedDays);
+}
+
 function mapFolderFromApi(row) {
   const accessRules = row.access_rules || row.accessRules;
   return {
@@ -391,6 +420,8 @@ function mapFolderFromApi(row) {
     path: row.path_label || row.path || '',
     vaultSectionId: row.vault_section_id || undefined,
     parentFolderId: row.parent_folder_id || undefined,
+    isTrash: Boolean(row.deleted_at),
+    deletedAt: row.deleted_at || null,
     accessRules: accessRules
       ? {
           roles: accessRules.roles || [],
@@ -443,6 +474,7 @@ function mapDocumentFromApi(doc) {
     folderId: doc.folder_id || doc.folderId || null,
     vaultSectionId: doc.vault_section_id || undefined,
     isTrash: Boolean(doc.deleted_at),
+    deletedAt: doc.deleted_at || null,
     hasStorage: Boolean(doc.storage_key || doc.has_file || doc.file_blob),
     previewType: fileType === 'image' ? 'image-preview' : fileType === 'xlsx' ? 'sheet-preview' : fileType === 'code' ? 'code-preview' : 'pdf-text',
     accessRules: (() => {
@@ -611,7 +643,8 @@ function App() {
   const navigate = useNavigate();
   const location = useLocation();
   const isHome = location.pathname === '/';
-  const isWorkspace = location.pathname === '/workspace';
+  const isWorkspace = location.pathname === '/workspace' || location.pathname === '/workspace/trash';
+  const trashNavActive = location.pathname === '/workspace/trash';
   const isLogin = location.pathname === '/login';
   const isSignup = location.pathname === '/signup';
   const isAccount = location.pathname === '/account';
@@ -704,6 +737,7 @@ function App() {
   
   // Folders & Modal states
   const [folders, setFolders] = useState([]);
+  const [activeFoldersForPaths, setActiveFoldersForPaths] = useState([]);
   const [activeFolderId, setActiveFolderId] = useState(null);
   const [newFolderName, setNewFolderName] = useState("");
   const [selectedFileForPreview, setSelectedFileForPreview] = useState(null);
@@ -714,6 +748,7 @@ function App() {
   const [renamingDoc, setRenamingDoc] = useState(null);
   const [renameInputVal, setRenameInputVal] = useState("");
   const [activeMenuFolderId, setActiveMenuFolderId] = useState(null);
+  const [activeMenuDocId, setActiveMenuDocId] = useState(null);
   const [renamingFolder, setRenamingFolder] = useState(null);
   const [renameFolderInputVal, setRenameFolderInputVal] = useState("");
   const [sharingFolder, setSharingFolder] = useState(null);
@@ -763,7 +798,7 @@ function App() {
   const scrollToRoadmap = () => goToHomeSection('roadmap');
 
   useEffect(() => {
-    const allowed = new Set(['/', '/login', '/signup', '/workspace', '/account', '/admin/users']);
+    const allowed = new Set(['/', '/login', '/signup', '/workspace', '/workspace/trash', '/account', '/admin/users']);
     if (!allowed.has(location.pathname)) {
       navigate('/', { replace: true });
     }
@@ -919,8 +954,8 @@ function App() {
     setOrganizeModalSection(null);
     setSharingDoc(null);
     setSharingFolder(null);
-    if (selectedNav === 'trash') setSelectedNav('home');
-  }, [currentUser, viewAsUserType, selectedNav]);
+    if (trashNavActive) navigate('/workspace', { replace: true });
+  }, [currentUser, viewAsUserType, trashNavActive, navigate]);
 
   const workspaceInstitutionId = filterInst !== 'all' ? filterInst : (currentUser?.institution || 'inst-1');
 
@@ -1091,20 +1126,26 @@ function App() {
     let cancelled = false;
     (async () => {
       try {
-        const [sections, folderRows] = await Promise.all([
+        const folderListPromise = api.folders.list(workspaceInstitutionId, { trash: trashNavActive });
+        const activeFolderListPromise = trashNavActive
+          ? api.folders.list(workspaceInstitutionId, { trash: false })
+          : Promise.resolve([]);
+        const [sections, folderRows, activeFolderRows] = await Promise.all([
           api.vaultSections.list(workspaceInstitutionId),
-          api.folders.list(workspaceInstitutionId),
+          folderListPromise,
+          activeFolderListPromise,
         ]);
         if (cancelled) return;
         setVaultSections(sections.map(mapSectionFromApi));
         setFolders(folderRows.map(mapFolderFromApi));
+        setActiveFoldersForPaths(trashNavActive ? activeFolderRows.map(mapFolderFromApi) : []);
       } catch {
         if (cancelled) return;
         setFolders(INITIAL_FOLDERS);
       }
     })();
     return () => { cancelled = true; };
-  }, [workspaceInstitutionId, currentUser?.email, viewAsUserType, filterClass]);
+  }, [workspaceInstitutionId, trashNavActive, currentUser?.email, viewAsUserType, filterClass]);
 
   useEffect(() => {
     const activeId = getSelectedVaultSectionId(selectedNav);
@@ -1112,8 +1153,6 @@ function App() {
       setSelectedNav('home');
     }
   }, [vaultSections, selectedNav]);
-
-  const trashNavActive = selectedNav === 'trash';
 
   useEffect(() => {
     let cancelled = false;
@@ -1173,6 +1212,9 @@ function App() {
       }
       if (!event.target.closest('.folder-menu-wrapper')) {
         setActiveMenuFolderId(null);
+      }
+      if (!event.target.closest('.file-menu-wrapper')) {
+        setActiveMenuDocId(null);
       }
       if (!event.target.closest('.user-account-menu')) {
         setAccountMenuOpen(false);
@@ -1235,22 +1277,17 @@ function App() {
 
   // Workspace Filtered Documents
   const workspaceFilteredDocs = documents.filter(doc => {
-    if (!matchesAcademicFilters(doc)) return false;
-
-    // Active folder filter
-    if (activeFolderId !== null) {
-      if (doc.folderId !== activeFolderId) return false;
-    }
-
-    if (!matchesVaultSectionFilter(selectedNav, doc.vaultSectionId)) return false;
-
-    // Sidebar Category Filter
-    if (selectedNav === 'starred') {
-      if (!doc.starred) return false;
-    } else if (selectedNav === 'trash') {
+    if (trashNavActive) {
       if (!doc.isTrash) return false;
     } else {
-      if (doc.isTrash) return false;
+      if (!matchesAcademicFilters(doc)) return false;
+      if (activeFolderId !== null && doc.folderId !== activeFolderId) return false;
+      if (!matchesVaultSectionFilter(selectedNav, doc.vaultSectionId)) return false;
+      if (selectedNav === 'starred') {
+        if (!doc.starred) return false;
+      } else if (doc.isTrash) {
+        return false;
+      }
     }
 
     // Custom User Filters
@@ -1295,12 +1332,20 @@ function App() {
   const activeVaultSectionId = getSelectedVaultSectionId(selectedNav);
 
   const workspaceFolders = folders.filter((folder) =>
-    matchesVaultSectionFilter(selectedNav, folder.vaultSectionId) && !folder.parentFolderId
+    !folder.isTrash
+    && matchesVaultSectionFilter(selectedNav, folder.vaultSectionId)
+    && !folder.parentFolderId
   );
+
+  const foldersForPaths = trashNavActive ? [...folders, ...activeFoldersForPaths] : folders;
+  const trashedFolders = folders.filter((folder) => folder.isTrash);
+  const trashedDocs = workspaceFilteredDocs;
+  const trashIsEmpty = trashedFolders.length === 0 && trashedDocs.length === 0;
 
   const workspaceChildFolders = activeFolderId
     ? folders.filter(
-        (folder) => folder.parentFolderId === activeFolderId
+        (folder) => !folder.isTrash
+          && folder.parentFolderId === activeFolderId
           && matchesVaultSectionFilter(selectedNav, folder.vaultSectionId)
       )
     : [];
@@ -1576,12 +1621,50 @@ function App() {
     showToast('Filters cleared', 'info');
   };
 
-  const handleDeleteFolder = (folderId, folderName, e) => {
+  const handleDeleteFolder = async (folderId, folderName, e) => {
     if (e) e.stopPropagation();
     if (!canWriteWorkspace(currentUser, viewAsUserType)) return;
-    setFolders(folders.filter(f => f.id !== folderId));
-    showToast(`Removed folder "${folderName}"`, "info");
-    setActiveMenuFolderId(null);
+    const refreshAfterTrash = async () => {
+      setFolders((prev) => prev.filter((f) => f.id !== folderId));
+      showToast(`Moved "${folderName}" to trash`, 'info');
+      setActiveMenuFolderId(null);
+      if (!currentUser?.email) return;
+      try {
+        const d1Docs = await api.documents.list(workspaceInstitutionId, { trash: false });
+        setDocuments(d1Docs.map(mapDocumentFromApi));
+      } catch { /* keep optimistic UI */ }
+    };
+    if (!currentUser?.email || String(folderId).startsWith('folder-demo')) {
+      await refreshAfterTrash();
+      return;
+    }
+    try {
+      await api.folders.patch(folderId, { trash: true });
+      await refreshAfterTrash();
+    } catch (err) {
+      if (shouldFallbackFromApi(err)) await refreshAfterTrash();
+      else showToast(err.message || 'Could not move folder to trash', 'info');
+    }
+  };
+
+  const handleRestoreFolderFromTrash = async (folder, e) => {
+    if (e) e.stopPropagation();
+    if (!canWriteWorkspace(currentUser, viewAsUserType)) return;
+    const removeFromTrash = () => {
+      setFolders((prev) => prev.filter((f) => f.id !== folder.id));
+      showToast(`Restored folder "${folder.name}"`, 'check-circle');
+    };
+    if (!currentUser?.email) {
+      removeFromTrash();
+      return;
+    }
+    try {
+      await api.folders.patch(folder.id, { restore: true });
+      removeFromTrash();
+    } catch (err) {
+      if (shouldFallbackFromApi(err)) removeFromTrash();
+      else showToast(err.message || 'Could not restore folder', 'info');
+    }
   };
 
   const handleRenameSubmit = async (e) => {
@@ -2316,7 +2399,7 @@ function App() {
   const isViewAsPreview = Boolean(currentUser && isAdminUser(currentUser) && viewAsUserType);
 
   const folderTableColumnCount = activeFolderId === null ? 3 : 2;
-  const filesTableColumnCount = workspaceCanWrite ? 5 : 4;
+  const filesTableColumnCount = 5;
   const folderTableDefaults = useMemo(
     () => (folderTableColumnCount === 3 ? ['32%', '50%', '18%'] : ['78%', '22%']),
     [folderTableColumnCount],
@@ -2328,6 +2411,122 @@ function App() {
   const folderTableColumns = useResizableColumns(folderTableColumnCount, folderTableDefaults);
   const filesTableColumns = useResizableColumns(filesTableColumnCount, filesTableDefaults);
 
+  const documentOptionsMenu = (doc) => (
+    <div className="file-menu-wrapper folder-menu-wrapper" onClick={(e) => e.stopPropagation()}>
+      <button
+        type="button"
+        className="folder-more-btn"
+        onClick={(e) => {
+          e.stopPropagation();
+          setActiveMenuDocId(activeMenuDocId === doc.id ? null : doc.id);
+          setActiveMenuFolderId(null);
+        }}
+        title="File options"
+      >
+        <MoreVertical size={16} />
+      </button>
+      {activeMenuDocId === doc.id && (
+        <div className="card-context-menu gdrive-ref-menu context-menu-drop-end">
+          <button
+            type="button"
+            className="context-menu-item"
+            onClick={() => {
+              handleDownloadDocument(doc);
+              setActiveMenuDocId(null);
+            }}
+          >
+            <div className="item-icon-box">
+              <Download size={16} />
+            </div>
+            <span className="item-label">Download</span>
+          </button>
+          {workspaceCanWrite && (
+            <>
+              <button
+                type="button"
+                className="context-menu-item"
+                onClick={() => {
+                  setRenamingDoc(doc);
+                  setRenameInputVal(doc.title);
+                  setActiveMenuDocId(null);
+                }}
+              >
+                <div className="item-icon-box">
+                  <Pencil size={16} />
+                </div>
+                <span className="item-label">Rename</span>
+              </button>
+              <div className="context-menu-divider" />
+              <button
+                type="button"
+                className="context-menu-item"
+                onClick={() => {
+                  setSharingDoc(doc);
+                  setActiveMenuDocId(null);
+                }}
+              >
+                <div className="item-icon-box">
+                  <UserPlus size={16} />
+                </div>
+                <span className="item-label">Share</span>
+                <ChevronRight size={14} className="item-chevron-right" />
+              </button>
+              <button
+                type="button"
+                className="context-menu-item"
+                onClick={() => {
+                  openDocumentAccessRules(doc);
+                  setActiveMenuDocId(null);
+                }}
+              >
+                <div className="item-icon-box">
+                  <ShieldCheck size={16} />
+                </div>
+                <span className="item-label">Access rules</span>
+              </button>
+              <button type="button" className="context-menu-item" onClick={() => { openOrganizeForDoc(doc); setActiveMenuDocId(null); }}>
+                <div className="item-icon-box">
+                  <Folder size={16} />
+                </div>
+                <span className="item-label">Organize</span>
+                <ChevronRight size={14} className="item-chevron-right" />
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            className="context-menu-item"
+            onClick={() => {
+              showToast(`"${doc.title}" · ${formatDocMetaLine(doc)} · ${doc.size}`, 'info');
+              setActiveMenuDocId(null);
+            }}
+          >
+            <div className="item-icon-box">
+              <Info size={16} />
+            </div>
+            <span className="item-label">File information</span>
+            <ChevronRight size={14} className="item-chevron-right" />
+          </button>
+          {workspaceCanWrite && (
+            <>
+              <div className="context-menu-divider" />
+              <button
+                type="button"
+                className="context-menu-item"
+                onClick={(e) => handleMoveDocumentToTrash(doc.id, doc.title, e)}
+              >
+                <div className="item-icon-box">
+                  <Trash2 size={16} />
+                </div>
+                <span className="item-label">Move to trash</span>
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
   const folderOptionsMenu = (folder) => (
     <div className="folder-menu-wrapper" onClick={(e) => e.stopPropagation()}>
       <button
@@ -2336,6 +2535,7 @@ function App() {
         onClick={(e) => {
           e.stopPropagation();
           setActiveMenuFolderId(activeMenuFolderId === folder.id ? null : folder.id);
+          setActiveMenuDocId(null);
         }}
         title="Folder options"
       >
@@ -2984,8 +3184,8 @@ function App() {
               {/* Sidebar Navigation Links */}
               <nav className="gdrive-nav-list">
                 <button 
-                  className={`gdrive-nav-item ${selectedNav === 'home' && activeFolderId === null ? 'active' : ''}`}
-                  onClick={() => { setSelectedNav('home'); setActiveFolderId(null); }}
+                  className={`gdrive-nav-item ${!trashNavActive && selectedNav === 'home' && activeFolderId === null ? 'active' : ''}`}
+                  onClick={() => { navigate('/workspace'); setSelectedNav('home'); setActiveFolderId(null); }}
                 >
                   <Home size={18} />
                   <span>Home</span>
@@ -2997,6 +3197,7 @@ function App() {
                       type="button"
                       className={`gdrive-nav-item gdrive-nav-item-section${selectedNav === `section:${section.id}` ? ' active' : ''}`}
                       onClick={() => {
+                        navigate('/workspace');
                         setSelectedNav(`section:${section.id}`);
                         setActiveFolderId(null);
                       }}
@@ -3024,7 +3225,7 @@ function App() {
 
                 <button 
                   className={`gdrive-nav-item ${selectedNav === 'shared' ? 'active' : ''}`}
-                  onClick={() => { setSelectedNav('shared'); setActiveFolderId(null); }}
+                  onClick={() => { navigate('/workspace'); setSelectedNav('shared'); setActiveFolderId(null); }}
                 >
                   <Users size={18} />
                   <span>Shared with me</span>
@@ -3034,7 +3235,7 @@ function App() {
 
                 <button 
                   className={`gdrive-nav-item ${selectedNav === 'recent' ? 'active' : ''}`}
-                  onClick={() => { setSelectedNav('recent'); setActiveFolderId(null); }}
+                  onClick={() => { navigate('/workspace'); setSelectedNav('recent'); setActiveFolderId(null); }}
                 >
                   <Clock size={18} />
                   <span>Recent</span>
@@ -3042,7 +3243,7 @@ function App() {
 
                 <button 
                   className={`gdrive-nav-item ${selectedNav === 'starred' ? 'active' : ''}`}
-                  onClick={() => { setSelectedNav('starred'); setActiveFolderId(null); }}
+                  onClick={() => { navigate('/workspace'); setSelectedNav('starred'); setActiveFolderId(null); }}
                 >
                   <Star size={18} />
                   <span>Starred</span>
@@ -3052,8 +3253,8 @@ function App() {
                   <>
                     <div className="gdrive-nav-divider"></div>
                     <button 
-                      className={`gdrive-nav-item ${selectedNav === 'trash' ? 'active' : ''}`}
-                      onClick={() => { setSelectedNav('trash'); setActiveFolderId(null); }}
+                      className={`gdrive-nav-item ${trashNavActive ? 'active' : ''}`}
+                      onClick={() => { navigate('/workspace/trash'); setActiveFolderId(null); }}
                     >
                       <Trash2 size={18} />
                       <span>Trash</span>
@@ -3199,14 +3400,89 @@ function App() {
                           <span className="crumb-active">{folders.find(f => f.id === activeFolderId)?.name || 'Folder'}</span>
                         </div>
                       </div>
+                    ) : trashNavActive ? (
+                      <h1 className="gdrive-title" data-testid="workspace-context-title">Trash</h1>
                     ) : (
                       <h1 className="gdrive-title" data-testid="workspace-context-title">{getBreadcrumb()}</h1>
                     )}
                   </div>
                 </div>
 
+                {trashNavActive && (
+                  <div className="gdrive-section trash-page-section">
+                    <p className="workspace-readonly-notice trash-retention-notice" role="status">
+                      Items in trash are permanently deleted after {TRASH_RETENTION_DAYS} days.
+                    </p>
+                    {trashIsEmpty ? (
+                      <div className="empty-files-box">
+                        <Trash2 size={48} style={{ opacity: 0.3, marginBottom: '0.75rem' }} />
+                        <p>Trash is empty.</p>
+                      </div>
+                    ) : (
+                      <div className="gdrive-files-table-wrapper">
+                        <table className="gdrive-table gdrive-table-resizable">
+                          <thead>
+                            <tr>
+                              <th>Name</th>
+                              <th>Original location</th>
+                              <th>Days left</th>
+                              <th aria-label="Actions" />
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {trashedFolders.map((folder) => (
+                              <tr key={`trash-folder-${folder.id}`}>
+                                <td className="table-name-cell">
+                                  <span className="table-name-cell-inner">
+                                    <Folder size={16} className="gdrive-folder-list-icon" aria-hidden="true" />
+                                    <span>{folder.name}</span>
+                                  </span>
+                                </td>
+                                <td>{formatFolderPathLabel(foldersForPaths, folder)}</td>
+                                <td>{trashDaysRemaining(folder.deletedAt)}</td>
+                                <td className="table-actions-cell">
+                                  <button
+                                    type="button"
+                                    className="table-action-icon"
+                                    onClick={(e) => handleRestoreFolderFromTrash(folder, e)}
+                                    title="Restore folder"
+                                  >
+                                    <RotateCcw size={16} />
+                                  </button>
+                                </td>
+                              </tr>
+                            ))}
+                            {trashedDocs.map((doc) => (
+                              <tr key={`trash-doc-${doc.id}`} onClick={() => setSelectedFileForPreview(doc)}>
+                                <td className="table-name-cell">
+                                  <span className="table-name-cell-inner">
+                                    {getDocTypeIcon(doc.type)}
+                                    <span>{doc.title}</span>
+                                  </span>
+                                </td>
+                                <td>{formatDocOriginalPath(doc, foldersForPaths)}</td>
+                                <td>{trashDaysRemaining(doc.deletedAt)}</td>
+                                <td className="table-actions-cell" onClick={(e) => e.stopPropagation()}>
+                                  <button
+                                    type="button"
+                                    className="table-action-icon"
+                                    onClick={(e) => handleRestoreDocumentFromTrash(doc.id, doc.title, e)}
+                                    title="Restore file"
+                                  >
+                                    <RotateCcw size={16} />
+                                  </button>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* Section 1: Folders */}
-                {(activeFolderId === null || workspaceChildFolders.length > 0) && (
+                {!trashNavActive && (activeFolderId === null || workspaceChildFolders.length > 0) && (
                   <div className="gdrive-section">
                     {activeFolderId !== null && (
                       <div
@@ -3265,7 +3541,7 @@ function App() {
                 )}
 
                 {/* Section 2: Files (inside a folder only) */}
-                {activeFolderId !== null && (
+                {!trashNavActive && activeFolderId !== null && (
                 <div className="gdrive-section">
                   <div className="gdrive-files-section-header">
                     <div 
@@ -3285,7 +3561,7 @@ function App() {
                           <p>No documents match your search or filter criteria.</p>
                         </div>
                       ) : (
-                        <div className="gdrive-files-table-wrapper">
+                        <div className="gdrive-files-table-wrapper gdrive-folders-table-wrapper">
                           <table className="gdrive-table gdrive-table-resizable">
                             <TableColGroup columnCount={filesTableColumnCount} widths={filesTableColumns.widths} />
                             <thead>
@@ -3302,14 +3578,12 @@ function App() {
                                 <ResizableTh index={3} resizeHandleProps={filesTableColumns.resizeHandleProps}>
                                   File size
                                 </ResizableTh>
-                                {workspaceCanWrite ? (
-                                  <ResizableTh
-                                    index={4}
-                                    alignRight
-                                    blankHeader
-                                    resizeHandleProps={filesTableColumns.resizeHandleProps}
-                                  />
-                                ) : null}
+                                <ResizableTh
+                                  index={4}
+                                  alignRight
+                                  blankHeader
+                                  resizeHandleProps={filesTableColumns.resizeHandleProps}
+                                />
                               </tr>
                             </thead>
                             <tbody>
@@ -3324,29 +3598,9 @@ function App() {
                                   <td className="folder-list-access-cell">{formatDocumentAccessSummary(doc)}</td>
                                   <td>{doc.date}</td>
                                   <td>{doc.size}</td>
-                                  {workspaceCanWrite && (
-                                    <td className="table-actions-cell">
-                                      {trashNavActive ? (
-                                        <button
-                                          type="button"
-                                          className="table-action-icon"
-                                          onClick={(e) => handleRestoreDocumentFromTrash(doc.id, doc.title, e)}
-                                          title="Restore"
-                                        >
-                                          <RotateCcw size={16} />
-                                        </button>
-                                      ) : (
-                                        <button
-                                          type="button"
-                                          className="table-action-icon"
-                                          onClick={(e) => handleMoveDocumentToTrash(doc.id, doc.title, e)}
-                                          title="Move to trash"
-                                        >
-                                          <Trash2 size={16} />
-                                        </button>
-                                      )}
-                                    </td>
-                                  )}
+                                  <td className="table-actions-cell" onClick={(e) => e.stopPropagation()}>
+                                    {documentOptionsMenu(doc)}
+                                  </td>
                                 </tr>
                               ))}
                             </tbody>

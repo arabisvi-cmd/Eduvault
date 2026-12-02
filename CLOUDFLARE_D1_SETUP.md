@@ -102,6 +102,8 @@ If that fails with **duplicate column name: vault_section_id**, the column is al
 
 Run [d1-migrate-documents-trash.sql](./d1-migrate-documents-trash.sql) once for workspace trash (`deleted_at` on documents).
 
+Run [d1-migrate-folders-trash.sql](./d1-migrate-folders-trash.sql) once for folder trash (`deleted_at` on folders).
+
 Run [d1-migrate-sessions.sql](./d1-migrate-sessions.sql) for API session tokens (PR3).
 
 Run [d1-migrate-roster-class-grade.sql](./d1-migrate-roster-class-grade.sql) for student file visibility (PR4).
